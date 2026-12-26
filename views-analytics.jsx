@@ -7285,12 +7285,12 @@ const LABEL_MODE_META = {
 function LabelPrintView({ data, initItems, onInitConsumed }) {
   const { products } = data;
   const [items, setItems] = uS([]);
-  const [printMode, setPrintMode] = uS("a4"); // "a4" | "card" | "sticker" | "sticker3" | "greenery"
-  // "greenery" = Static A4 template (ไม่ผูกกับสินค้าเลย) — embed PDF ต้นฉบับตรง ๆ (Excel export
-  // จริง มี font/artwork/icon ครบ) แทนการ recreate ด้วย HTML/CSS ตามที่เจ้าของสั่ง (print fidelity
-  // สูงสุด) · asset: greenery-sticker-long-flag.pdf (root, เหมือน logo.png/jsbarcode.min.js)
-  const isStaticTemplate = printMode === "greenery";
-  const greeneryFrameRef = React.useRef(null);
+  const [printMode, setPrintMode] = uS("a4");
+  // แบบ PDF พิมพ์ได้ทันทีโดยไม่ต้องเลือกสินค้า
+  const isStaticTemplate = printMode === "greenery" || printMode === "hangTags";
+  const templatePdf = printMode === "hangTags" ? "dmj-hang-tags.pdf" : "greenery-sticker-long-flag.pdf";
+  const templateTitle = printMode === "hangTags" ? "ป้ายห้อย DMJ" : "Greenery Long Flag";
+  const templateFrameRef = React.useRef(null);
   // กลุ่ม Format ที่มาจากหน้า "สรุปสินค้าออกจากคลัง" (เลือกให้เองตามหมวด) — [{mode,items}]
   //   มีมากกว่า 1 กลุ่ม = เลือกหลายหมวดพร้อมกัน → โชว์แผงให้กดพิมพ์ทีละกลุ่ม (ไม่ต้องเลือก Format เอง)
   const [autoGroups, setAutoGroups] = uS(null);
@@ -7720,6 +7720,8 @@ ${labelsHTML}
                 ? "การ์ดสินค้า · A4 · 3×3 = 9 การ์ด/หน้า · มี QR + จำนวนเข้า"
                 : printMode === "sticker3"
                 ? "สติ๊กเกอร์ Direct Thermal · 32×25mm · Roll · gap 3mm · 3 ช่อง/แถว (หน้ากว้าง 102mm)"
+                : printMode === "hangTags"
+                ? "A4 แนวตั้ง · 5 ใบ × 3 แถว = 15 ใบ · พิมพ์ขนาดจริง 100% แล้วตัดตามเส้นประ"
                 : printMode === "greenery"
                 ? "Static Template · A4 · 3×17 = 51 ดวง/หน้า · ไม่ต้องเลือกสินค้า พิมพ์ได้ทันที"
                 : "สติ๊กเกอร์ · 50×25mm · gap 3mm · แถวเดียว"}
@@ -7749,9 +7751,9 @@ ${labelsHTML}
                 // ถูกจำกัดอยู่แค่เอกสาร PDF นั้นเองโดย browser (ไม่ใช่ทั้งหน้าเว็บ) จึงไม่ต้องมี
                 // @media print/@page ของตัวเองเลย ไม่กระทบระบบพิมพ์อื่นทั้งหมด
                 <button className="btn primary"
-                        onClick={() => { try { greeneryFrameRef.current?.contentWindow?.print(); } catch (e) { window.open("greenery-sticker-long-flag.pdf", "_blank"); } }}
+                        onClick={() => { try { templateFrameRef.current?.contentWindow?.print(); } catch (e) { window.open(templatePdf, "_blank"); } }}
                         style={{padding:"10px 20px",fontWeight:700,fontSize:14}}>
-                  🖨️ พิมพ์ A4 (Greenery Long Flag)
+                  🖨️ พิมพ์ A4 ({templateTitle})
                 </button>
               ) : (
                 <button className="btn primary" onClick={printVaseLabels}
@@ -7807,6 +7809,7 @@ ${labelsHTML}
             {id:"card",     label:"📇 การ์ดสินค้า", sub:"QR + จำนวนเข้า · 9/หน้า"},
             {id:"sticker",  label:"🏷️ สติ๊กเกอร์", sub:"50×25mm · แถวเดียว"},
             {id:"sticker3", label:"🏷️ สติ๊กเกอร์ 32×25 — 3 ช่อง", sub:"32×25mm · Roll · Gap 3mm · 3 ช่อง"},
+            {id:"hangTags", label:"🏷️ A4 — ป้ายห้อย DMJ", sub:"95×40 มม. · 15 ใบ/หน้า · มีเส้นประ"},
             {id:"greenery", label:"📄 A4 — Greenery Sticker Long Flag", sub:"Static Template · พิมพ์ได้ทันที"},
           ].map(m => (
             <button key={m.id} onClick={() => setPrintMode(m.id)} style={{
@@ -7892,7 +7895,7 @@ ${labelsHTML}
           </div>
         )}
 
-        {/* Add product row + Items list — Static Template (greenery) ไม่ต้องมีเลย
+        {/* Add product row + Items list — Static Template ไม่ต้องมีเลย
             (ไม่เลือกสินค้า/ค้นหา SKU/กรอกจำนวน/QR/เพิ่มรายการ ตามที่เจ้าของสั่ง) */}
         {!isStaticTemplate && (<>
         <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14,alignItems:"flex-end"}}>
@@ -8031,16 +8034,17 @@ ${labelsHTML}
         /* Static A4 template — embed ไฟล์ PDF ต้นฉบับตรง ๆ (font/artwork/icon ครบตามต้นฉบับ
            Excel export) ไม่ recreate ด้วย HTML/CSS ตามที่เจ้าของสั่ง (ต้องการ print fidelity สูงสุด)
            · aspect-ratio 210:297 คุมสัดส่วนบนจอ ไม่ใช้ transform:scale() แตะขนาดจริงตอนพิมพ์
-           · พิมพ์ผ่าน greeneryFrameRef.contentWindow.print() (ปุ่มอยู่ด้านบน) — ขอบเขตการพิมพ์
+           · พิมพ์ผ่าน templateFrameRef.contentWindow.print() (ปุ่มอยู่ด้านบน) — ขอบเขตการพิมพ์
              ถูก scope อยู่แค่เอกสาร PDF นี้โดยตัว browser เอง ไม่ต้องมี @page/@media print ของตัวเอง
              จึงไม่กระทบระบบพิมพ์ A4/การ์ด/สติ๊กเกอร์เดิมเลยแม้แต่น้อย
            ⚠️ ห้ามห่อ .no-print — ถ้าซ่อนด้วย display:none (ผลของ .no-print ตอน @media print)
            บาง browser จะไม่ render เนื้อหาให้พิมพ์ (เหมือน .label-page ของโหมด A4 เดิมที่ก็ไม่ห่อ
            .no-print เช่นกัน ด้วยเหตุผลเดียวกัน) */
         <div style={{maxWidth:600,margin:"0 auto"}}>
-          <iframe ref={greeneryFrameRef}
-            src="greenery-sticker-long-flag.pdf#toolbar=0"
-            title="Greenery Sticker Long Flag — A4 Preview"
+          <a href={templatePdf} target="_blank" rel="noopener noreferrer">เปิด PDF {templateTitle} ในแท็บใหม่</a>
+          <iframe key={templatePdf} ref={templateFrameRef}
+            src={templatePdf + "#toolbar=0"}
+            title={templateTitle + " — A4 Preview"}
             style={{width:"100%",aspectRatio:"210 / 297",border:"1px solid var(--bdr)",borderRadius:8,background:"#fff"}}/>
         </div>
       ) : printMode === "a4" ? (

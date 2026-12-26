@@ -52,7 +52,11 @@ describe('PDF asset — greenery-sticker-long-flag.pdf (static, self-hosted เ�
 
 describe('LabelPrintView — printMode "greenery" เพิ่มเข้าตัวสลับ format', () => {
   it('isStaticTemplate ผูกกับ printMode === "greenery"', () => {
-    expect(ANA).toMatch(/const isStaticTemplate = printMode === "greenery";/);
+    expect(ANA).toContain('const isStaticTemplate = printMode === "greenery" || printMode === "hangTags";');
+  });
+  it('เปิดป้ายห้อย DMJ จากไฟล์ PDF พร้อมพิมพ์', () => {
+    expect(ANA).toMatch(/id:"hangTags".*ป้ายห้อย DMJ.*15 ใบ/);
+    expect(readFileSync(join(ROOT, 'dmj-hang-tags.pdf')).subarray(0,5).toString()).toBe('%PDF-');
   });
   it('มีปุ่มสลับ id "greenery" ป้าย "📄 A4 — Greenery Sticker Long Flag"', () => {
     const btn = grab(ANA, /\{id:"greenery",[^}]*\}/, 'greenery toggle');
@@ -88,7 +92,7 @@ describe('ปุ่มพิมพ์ — โผล่ได้แม้ labelLi
   });
   it('ปุ่มพิมพ์ของ greenery เรียก contentWindow.print() ของ iframe ref (ไม่ใช่ window.print() ทั้งหน้า)', () => {
     const block = grab(ANA, /\) : isStaticTemplate \? \(([\s\S]*?)\n {14}\) : \(/, 'greenery print button branch');
-    expect(block).toMatch(/greeneryFrameRef\.current\?\.contentWindow\?\.print\(\)/);
+    expect(block).toMatch(/templateFrameRef\.current\?\.contentWindow\?\.print\(\)/);
     expect(block).not.toMatch(/window\.print\(\)/);
   });
 });
@@ -98,10 +102,11 @@ describe('Preview — embed PDF จริงผ่าน iframe (ไม่ recre
 
   it('ใช้ <iframe> ชี้ไปที่ asset PDF จริง (ไม่ใช่ redraw ด้วย div/canvas)', () => {
     expect(block).toMatch(/<iframe /);
-    expect(block).toMatch(/src="greenery-sticker-long-flag\.pdf/);
+    expect(ANA).toContain('const templatePdf = printMode === "hangTags" ? "dmj-hang-tags.pdf" : "greenery-sticker-long-flag.pdf"');
+    expect(block).toContain('src={templatePdf + "#toolbar=0"}');
   });
-  it('ผูก ref={greeneryFrameRef} เพื่อเรียก print() ได้จากปุ่มด้านบน', () => {
-    expect(block).toMatch(/ref=\{greeneryFrameRef\}/);
+  it('ผูก ref={templateFrameRef} เพื่อเรียก print() ได้จากปุ่มด้านบน', () => {
+    expect(block).toMatch(/ref=\{templateFrameRef\}/);
   });
   it('คุมสัดส่วน A4 ด้วย aspectRatio "210 / 297" ไม่ใช่ hard-code px มั่ว', () => {
     expect(block).toMatch(/aspectRatio:"210 \/ 297"/);
