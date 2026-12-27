@@ -17836,7 +17836,13 @@ function dmjBackupOnce_() {
   const lock = LockService.getUserLock();
   if (!lock.tryLock(100)) return;
   try {
-    if (props.getProperty('DMJ_COPY_OK') === day) return;
+    if (props.getProperty('DMJ_COPY_OK') === day || Number(props.getProperty('DMJ_COPY_UNTIL')) > Date.now()) return;
+    // Reserve this run, then let dashboard reads use the lock while Drive copies the file.
+    props.setProperty('DMJ_COPY_UNTIL', String(Date.now() + 10 * 60000));
+  } finally {
+    lock.releaseLock();
+  }
+  try {
     const folderId = props.getProperty('DMJ_COPY_FOLDER');
     const folder = folderId ? DriveApp.getFolderById(folderId) : DriveApp.createFolder('DMJ Sheet Backups');
     if (!folderId) props.setProperty('DMJ_COPY_FOLDER', folder.getId());
@@ -17863,7 +17869,7 @@ function dmjBackupOnce_() {
     props.setProperty('DMJ_COPY_ERROR', day);
     pushInappNoti_({audience:'role:owner,dev', title:'ตรวจสอบสำเนา Google Sheets ไม่สำเร็จ', tab:'connect', dedupKey:'copy-error-' + day});
   } finally {
-    lock.releaseLock();
+    props.deleteProperty('DMJ_COPY_UNTIL');
   }
 }
 

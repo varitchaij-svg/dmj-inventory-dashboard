@@ -407,8 +407,35 @@ describe('Phase 7.4 — ฝั่ง frontend (จุดที่ถอยกล
     // โดยที่ทุกอย่างยังทำงานถูกต้อง 100% — ไม่มีทางรู้ได้เลยถ้าไม่มีเทสต์ข้อนี้
     const pollBlock = APP.slice(APP.indexOf('const LIVE_TABS'));
     const poll = pollBlock.slice(0, pollBlock.indexOf('}, [tab, role'));
-    expect(poll).toContain('fetchStockLite()');
-    expect(poll).not.toContain('fetchFromSheet()');
+    expect(poll).toContain('pollVisible(fetchStockLite, 30000, false)');
+    expect(poll).not.toContain('fetchFromSheet');
+  });
+
+  it('พักการโหลดเมื่อหน้าจอซ่อนอยู่และไม่ยิงคำขอซ้อน', async () => {
+    const code = APP.match(/function pollVisible\([\s\S]*?\n}/)[0];
+    const events = {};
+    const target = {
+      hidden: true,
+      addEventListener(name, fn) { events[name] = fn; },
+      removeEventListener(name) { delete events[name]; },
+    };
+    const start = new Function('document', 'window', 'navigator', 'setInterval', 'clearInterval',
+      code + '\nreturn pollVisible;')(target, target, {onLine:true}, fn => fn, () => {});
+    let calls = 0;
+    let finish;
+    const stop = start(() => {
+      calls++;
+      return new Promise(resolve => { finish = resolve; });
+    }, 15000, true);
+    expect(calls).toBe(0);
+    target.hidden = false;
+    const first = events.visibilitychange();
+    await events.online();
+    expect(calls).toBe(1);
+    finish();
+    await first;
+    stop();
+    expect(events).toEqual({});
   });
 
   it('ก้อนเบาคำนวณ qty/isOOS ใหม่ทุกครั้งที่แตะจำนวน (บั๊ก WL)', () => {
