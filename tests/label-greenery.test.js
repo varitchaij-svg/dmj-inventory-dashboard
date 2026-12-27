@@ -55,7 +55,7 @@ describe('LabelPrintView — printMode "greenery" เพิ่มเข้าต
     expect(ANA).toContain('const isStaticTemplate = printMode === "greenery" || printMode === "hangTags";');
   });
   it('เปิดป้ายห้อย DMJ จากไฟล์ PDF พร้อมพิมพ์', () => {
-    expect(ANA).toMatch(/id:"hangTags".*ป้ายห้อย DMJ.*15 ใบ/);
+    expect(ANA).toMatch(/id:"hangTags".*ป้ายห้อย DMJ.*10 ใบ/);
     expect(readFileSync(join(ROOT, 'dmj-hang-tags.pdf')).subarray(0,5).toString()).toBe('%PDF-');
   });
   it('มีปุ่มสลับ id "greenery" ป้าย "📄 A4 — Greenery Sticker Long Flag"', () => {

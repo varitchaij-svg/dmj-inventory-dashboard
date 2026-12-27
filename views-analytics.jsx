@@ -7721,7 +7721,7 @@ ${labelsHTML}
                 : printMode === "sticker3"
                 ? "สติ๊กเกอร์ Direct Thermal · 32×25mm · Roll · gap 3mm · 3 ช่อง/แถว (หน้ากว้าง 102mm)"
                 : printMode === "hangTags"
-                ? "A4 แนวตั้ง · 5 ใบ × 3 แถว = 15 ใบ · พิมพ์ขนาดจริง 100% แล้วตัดตามเส้นประ"
+                ? "A4 แนวตั้ง · 2 คอลัมน์ × 5 แถว = 10 ใบต่อแผ่น"
                 : printMode === "greenery"
                 ? "Static Template · A4 · 3×17 = 51 ดวง/หน้า · ไม่ต้องเลือกสินค้า พิมพ์ได้ทันที"
                 : "สติ๊กเกอร์ · 50×25mm · gap 3mm · แถวเดียว"}
@@ -7809,7 +7809,7 @@ ${labelsHTML}
             {id:"card",     label:"📇 การ์ดสินค้า", sub:"QR + จำนวนเข้า · 9/หน้า"},
             {id:"sticker",  label:"🏷️ สติ๊กเกอร์", sub:"50×25mm · แถวเดียว"},
             {id:"sticker3", label:"🏷️ สติ๊กเกอร์ 32×25 — 3 ช่อง", sub:"32×25mm · Roll · Gap 3mm · 3 ช่อง"},
-            {id:"hangTags", label:"🏷️ A4 — ป้ายห้อย DMJ", sub:"95×40 มม. · 15 ใบ/หน้า · มีเส้นประ"},
+            {id:"hangTags", label:"🏷️ A4 — ป้ายห้อย DMJ", sub:"100×50 มม. · 10 ใบ/หน้า · มีเส้นประ"},
             {id:"greenery", label:"📄 A4 — Greenery Sticker Long Flag", sub:"Static Template · พิมพ์ได้ทันที"},
           ].map(m => (
             <button key={m.id} onClick={() => setPrintMode(m.id)} style={{
@@ -8041,6 +8041,9 @@ ${labelsHTML}
            บาง browser จะไม่ render เนื้อหาให้พิมพ์ (เหมือน .label-page ของโหมด A4 เดิมที่ก็ไม่ห่อ
            .no-print เช่นกัน ด้วยเหตุผลเดียวกัน) */
         <div style={{maxWidth:600,margin:"0 auto"}}>
+          {printMode === "hangTags" && (
+            <p>เลือก A4 และขนาดจริง 100% ในหน้าต่างพิมพ์ เพิ่มจำนวนสำเนาได้ตามต้องการ เช่น 3 สำเนาได้ 30 ป้าย</p>
+          )}
           <a href={templatePdf} target="_blank" rel="noopener noreferrer">เปิด PDF {templateTitle} ในแท็บใหม่</a>
           <iframe key={templatePdf} ref={templateFrameRef}
             src={templatePdf + "#toolbar=0"}
