@@ -12,7 +12,7 @@
 // และไม่มี error ให้เห็น** (เจอจริง ส.ค. 2026: หน้าหลักบนมือถือการ์ดไม่มีกรอบ
 // ทั้งที่บนคอมปกติ — ตอนเพิ่ม .home-* แล้วลืม bump)
 // การ bump ทำให้ activate ลบ cache ก้อนเก่าทิ้งทั้งก้อน สำเนาสำรองที่ค้างจึงหายไปด้วย
-const CACHE_NAME = "dmj-v63";
+const CACHE_NAME = "dmj-v64";
 
 // ⚠️ CDN libs (React/ReactDOM/Babel 3MB/Recharts/…) เก็บ cache แยกก้อนนี้ **โดยเจตนา** —
 // ไฟล์พวกนี้ผูกกับ "เวอร์ชันใน URL" (unpkg@18.3.1 …) ไม่มีวันเปลี่ยนเนื้อในโดยไม่เปลี่ยน URL
@@ -108,7 +108,8 @@ self.addEventListener("fetch", (e) => {
   // ②b ไฟล์ app อื่น (.jsx .js) — stale-while-revalidate
   const isAppFile =
     url.hostname === self.location.hostname &&
-    (url.pathname.endsWith(".jsx") ||
+    (url.pathname.endsWith("/jsx-snapshot.bin") ||
+     url.pathname.endsWith(".jsx") ||
      url.pathname.endsWith(".js") ||
      // dist/manifest.json — ให้ stale-while-revalidate เหมือน dist/*.js (สดใน background +
      // ใช้ได้ออฟไลน์) · ถ้าปล่อยตกไป cache-first ④ จะค้างเวอร์ชันเก่าตลอดหลัง rebuild/disable
@@ -167,4 +168,12 @@ self.addEventListener("fetch", (e) => {
       });
     })
   );
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({type:"window"}).then(windows => {
+    const app = windows.find(client => new URL(client.url).pathname === "/" || client.url.includes("Dashboard.html"));
+    return app ? app.focus() : self.clients.openWindow("/");
+  }));
 });

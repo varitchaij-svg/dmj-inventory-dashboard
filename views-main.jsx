@@ -8125,7 +8125,47 @@ function MissingProductsTools() {
 // ─────────────────────────────────────────────────────────────────────
 // CONNECT — Google Sheets setup
 // ─────────────────────────────────────────────────────────────────────
-function ConnectView({ sheetUrl, sheetViewUrl, syncing, lastSync, source, onSync, onClearLocal,
+function DmjHealth({ sheetUrl }) {
+  const [report, setReport] = uS(null);
+  const [busy, setBusy] = uS(false);
+  const [error, setError] = uS(false);
+  async function check() {
+    setBusy(true);
+    setError(false);
+    setReport(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+      const url = new URL(sheetUrl);
+      url.searchParams.set("action", "dmjHealth");
+      url.searchParams.set("sessionToken", localStorage.getItem("dmj_session_token") || "");
+      const result = await dmjJson(await fetch(url, {cache:"no-store", signal:controller.signal}));
+      if (!result.ok || !Number.isFinite(result.cells)) throw new Error("Health unavailable");
+      setReport(result);
+    } catch {
+      setError(true);
+    } finally {
+      clearTimeout(timer);
+      setBusy(false);
+    }
+  }
+  return <section className="card" style={{padding:16,marginBottom:16}}>
+    <button className="btn" onClick={check} disabled={busy}>{busy ? "กำลังตรวจ…" : "ตรวจสุขภาพระบบ"}</button>
+    {error && <p role="alert">ตรวจข้อมูลไม่ได้ กรุณาตรวจการเชื่อมต่อและสิทธิ์เจ้าของร้าน</p>}
+    {report && <div style={{lineHeight:1.9,marginTop:10}}>
+      <b>Google Sheets ใช้ไป {(report.cells / 100000).toFixed(2)}%</b>
+      <progress style={{display:"block",width:"100%"}} max={10000000} value={report.cells}/>
+      <div>สินค้า {report.products} SKU · ติดลบ {report.negative} SKU</div>
+      <div>ZORT รอตรวจ {report.zort ?? "—"} รายการ</div>
+      <div>LINE รอส่ง {report.pending ?? "—"} · ประวัติส่งล้มเหลว {report.failed ?? "—"}</div>
+      <div>สำเนา Drive ล่าสุดจากระบบ {report.drive || "รอผลรอบแรก"}</div>
+      {report.copyError && <strong>ตรวจสำเนาไม่สำเร็จ {report.copyError}</strong>}
+      <div>Supabase สำเร็จล่าสุด {report.supabase || "ยังไม่มีผลยืนยัน"}</div>
+    </div>}
+  </section>;
+}
+
+function ConnectView({ showHealth, sheetUrl, sheetViewUrl, syncing, lastSync, source, onSync, onClearLocal,
                        onSyncZortSales, syncingZortSales, zortSalesLastSync }) {
   const [url, setUrl] = uS(sheetViewUrl || "");
 
@@ -8145,6 +8185,7 @@ function ConnectView({ sheetUrl, sheetViewUrl, syncing, lastSync, source, onSync
           <div className="page-sub">ใช้เป็นแหล่งข้อมูลหลัก — กด Sync เพื่อโหลดข้อมูลใหม่จาก Sheet</div>
         </div>
       </div>
+      {showHealth && <DmjHealth sheetUrl={sheetUrl}/>}
 
       {/* เวลาเปิดแอปรอบล่าสุด — วางไว้ที่นี่เพราะเป็นแท็บเครื่องมือของเจ้าของอยู่แล้ว
           และ "ช้าตรงไหน" มักถูกถามคู่กับ "sync ล่าสุดเมื่อไหร่" ที่อยู่ในหน้าเดียวกัน */}

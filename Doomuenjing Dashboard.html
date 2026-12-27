@@ -1685,7 +1685,7 @@
        เดิมโหลดจาก CDN แต่ไม่เสถียรบน iPad/เน็ตร้าน (โหลดไม่ทัน → พิมพ์ Bluetooth พัง) → เก็บไฟล์เองใน repo
        fallback CDN ถ้าไฟล์ local หาย -->
   <script defer src="/html2canvas.min.js" onerror="var s=document.createElement('script');s.defer=true;s.src='https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';document.head.appendChild(s);"></script>
-  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
 
   <script>
 (function () {
@@ -1699,6 +1699,42 @@
   }
 
   var BC = 'dmj-babel-v2'; // bump เมื่อ format เปลี่ยน
+
+  var compilerPromise;
+  function loadCompiler() {
+    if (!compilerPromise) {
+      compilerPromise = new Promise(function (resolve, reject) {
+        var script = document.createElement('script');
+        script.src = 'https://unpkg.com/@babel/standalone@7.29.0/babel.min.js';
+        script.integrity = 'sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y';
+        script.crossOrigin = 'anonymous';
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
+      });
+    }
+    return compilerPromise;
+  }
+
+  // Refresh with npm run build -- --snapshot. Changed sources fall back individually.
+  var snapshotPromise;
+  async function prebuiltCode(src, text) {
+    if (!window.DecompressionStream || !window.crypto || !crypto.subtle) return null;
+    try {
+      if (!snapshotPromise) {
+        snapshotPromise = fetch('jsx-snapshot.bin').then(function (response) {
+          if (!response.ok) return null;
+          return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json();
+        });
+      }
+      var snapshot = await snapshotPromise;
+      var entry = snapshot && snapshot[src];
+      if (!entry) return null;
+      var digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+      var hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2,'0')).join('');
+      return entry.source === hash ? entry.code : null;
+    } catch (_) { return null; }
+  }
 
   function distUrl(src) { return 'dist/' + src.replace(/\.jsx$/, '.js'); }
 
@@ -1725,7 +1761,7 @@
     var pre = takePrefetch(src, want);
     try {
       var resp = await (pre || fetch(want));
-      if (resp && resp.ok) { window.dmjMark('dist:' + src); return await resp.text(); }
+      if (resp && resp.ok && !/text\/html/i.test(resp.headers.get('content-type'))) { window.dmjMark('dist:' + src); return await resp.text(); }
     } catch (_) {}
     return null;
   }
@@ -1758,13 +1794,19 @@
        แปลง JSX ครึ่งเมกะบนซีพียูมือถือ · deploy ที่แตะ .jsx ทำให้ ETag เปลี่ยน =
        ทุกเครื่องจ่ายค่า compile ใหม่รอบหนึ่ง ซึ่งเป็นค่าที่เรามองไม่เห็นมาตลอด */
     var text = await resp.text();
-    window.dmjMark('compile:' + src);
-    var compiled = Babel.transform(text, {
-      presets: ['react'],
-      sourceType: 'script',
-      filename: src,
-    }).code;
-    window.dmjMark('compiled:' + src);
+    var compiled = await prebuiltCode(src, text);
+    if (compiled) {
+      window.dmjMark('prebuilt:' + src);
+    } else {
+      await loadCompiler();
+      window.dmjMark('compile:' + src);
+      compiled = Babel.transform(text, {
+        presets: ['react'],
+        sourceType: 'script',
+        filename: src,
+      }).code;
+      window.dmjMark('compiled:' + src);
+    }
 
     /* บันทึก compiled code ไว้ใช้ครั้งหน้า */
     if (typeof caches !== 'undefined') {
@@ -1830,7 +1872,7 @@
       injectCode(codes[3]); /* views-attendance สุดท้าย (ก่อน app.jsx) */
       return loadJsx('app.jsx');
     })
-    .then(function () { window.dmjMark('jsx-ready'); })
+    .then(function () { snapshotPromise = null; window.dmjMark('jsx-ready'); })
     .catch(function (err) {
       console.error('[boot]', err); window.dmjMark('jsx-error'); window.dmjSaveTrace();
       /* บูตพังแน่นอนแล้ว → โชว์แถบกู้ทันที ไม่ต้องรอ watchdog 20 วิ */

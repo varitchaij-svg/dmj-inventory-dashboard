@@ -55,8 +55,10 @@ describe('LabelPrintView — printMode "greenery" เพิ่มเข้าต
     expect(ANA).toContain('const isStaticTemplate = printMode === "greenery" || printMode === "hangTags";');
   });
   it('เปิดป้ายห้อย DMJ จากไฟล์ PDF พร้อมพิมพ์', () => {
-    expect(ANA).toMatch(/id:"hangTags".*ป้ายห้อย DMJ.*10 ใบ/);
-    expect(readFileSync(join(ROOT, 'dmj-hang-tags.pdf')).subarray(0,5).toString()).toBe('%PDF-');
+    expect(ANA).toMatch(/id:"hangTags".*ป้ายห้อย DMJ.*10, 12 หรือ 15 ใบ/);
+    for (const suffix of ['', '-12', '-15']) {
+      expect(readFileSync(join(ROOT, 'dmj-hang-tags' + suffix + '.pdf')).subarray(0,5).toString()).toBe('%PDF-');
+    }
   });
   it('มีปุ่มสลับ id "greenery" ป้าย "📄 A4 — Greenery Sticker Long Flag"', () => {
     const btn = grab(ANA, /\{id:"greenery",[^}]*\}/, 'greenery toggle');
@@ -102,7 +104,7 @@ describe('Preview — embed PDF จริงผ่าน iframe (ไม่ recre
 
   it('ใช้ <iframe> ชี้ไปที่ asset PDF จริง (ไม่ใช่ redraw ด้วย div/canvas)', () => {
     expect(block).toMatch(/<iframe /);
-    expect(ANA).toContain('const templatePdf = printMode === "hangTags" ? "dmj-hang-tags.pdf" : "greenery-sticker-long-flag.pdf"');
+    expect(ANA).toContain('const templatePdf = printMode === "hangTags" ? tagPdf : "greenery-sticker-long-flag.pdf"');
     expect(block).toContain('src={templatePdf + "#toolbar=0"}');
   });
   it('ผูก ref={templateFrameRef} เพื่อเรียก print() ได้จากปุ่มด้านบน', () => {

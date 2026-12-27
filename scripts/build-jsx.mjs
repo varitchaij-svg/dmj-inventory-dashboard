@@ -20,6 +20,7 @@ import presetReact from '@babel/preset-react';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,6 +35,8 @@ const FILES = [
 mkdirSync(DIST, { recursive: true });
 
 const manifest = { enabled: true, builtAt: new Date().toISOString(), files: {} };
+// Static Pages deployments can use this verified fallback without a build command.
+const snapshot = {};
 let total = 0;
 
 for (const src of FILES) {
@@ -52,9 +55,16 @@ for (const src of FILES) {
   // hash ของ "source" ไว้ผูกกับ .js — ให้ frontend/ตัวตรวจรู้ว่า .js นี้มาจาก .jsx เวอร์ชันไหน
   const hash = createHash('sha1').update(code).digest('hex').slice(0, 12);
   manifest.files[src] = { out: outName, srcHash: hash, bytes: out.length };
+  if (process.argv.includes('--snapshot')) {
+    snapshot[src] = { source: createHash('sha256').update(code).digest('hex'), code: out };
+  }
   total += out.length;
   console.log(`  ✓ ${src.padEnd(22)} → dist/${outName}  (${Math.round(out.length / 1024)}KB)`);
 }
 
 writeFileSync(join(DIST, 'manifest.json'), JSON.stringify(manifest, null, 2));
 console.log(`\nprecompile เสร็จ: ${FILES.length} ไฟล์ · รวม ${Math.round(total / 1024)}KB → dist/`);
+
+if (process.argv.includes('--snapshot')) {
+  writeFileSync(join(ROOT, 'jsx-snapshot.bin'), gzipSync(JSON.stringify(snapshot)));
+}

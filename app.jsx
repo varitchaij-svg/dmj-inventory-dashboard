@@ -1280,6 +1280,24 @@ async function postAuthAction(body) {
   }
 }
 
+function pollVisible(refresh, interval, immediate) {
+  let busy = false;
+  const tick = async () => {
+    if (busy || document.hidden || !navigator.onLine) return;
+    busy = true;
+    try { await refresh(); } finally { busy = false; }
+  };
+  if (immediate) tick();
+  const timer = setInterval(tick, interval);
+  document.addEventListener("visibilitychange", tick);
+  window.addEventListener("online", tick);
+  return () => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", tick);
+    window.removeEventListener("online", tick);
+  };
+}
+
 function App() {
   // ── ALL hooks first (no early returns before this block) ──
   // ภาษาปัจจุบัน — subscribe ที่ App ตัวเดียว เปลี่ยนภาษาแล้ว re-render ทั้งต้นไม้
@@ -1796,10 +1814,8 @@ function App() {
     if (!role) return;
     const ORDER_TABS = ["orders", "ordersummary"];
     if (!ORDER_TABS.includes(tab)) return;
-    if (navigator.onLine) fetchOrdersOnly();
-    const id = setInterval(() => { if (navigator.onLine) fetchOrdersOnly(); }, 15000);
-    return () => clearInterval(id);
-  }, [tab, role]); // eslint-disable-line react-hooks/exhaustive-deps
+    return pollVisible(fetchOrdersOnly, 15000, true);
+  }, [tab, role, fetchOrdersOnly]);
 
   // ── Auto-sync เมื่ออยู่หน้าที่ตัดสินใจเกี่ยวกับสต็อก — ให้หลายเครื่องเห็นข้อมูลของกันและกัน ──
   // ดึงเฉพาะเลขสต็อกอ้างอิงทุก 30 วิ (Phase 7.4 — เดิมดึง payload ทั้งก้อน ~4.2MB ทุกรอบ)
@@ -1813,8 +1829,7 @@ function App() {
     if (!role) return;
     const LIVE_TABS = ["stockcount", "frontstore", "stock", "categories"];
     if (!LIVE_TABS.includes(tab)) return;
-    const id = setInterval(() => { if (navigator.onLine) fetchStockLite(); }, 30000);
-    return () => clearInterval(id);
+    return pollVisible(fetchStockLite, 30000, false);
   }, [tab, role, fetchStockLite]);
 
   const handleDataLoaded = usC((newData) => {
@@ -2749,7 +2764,7 @@ function App() {
         {activeTab === "customers"    && <ErrorBoundary key="customers"><CustomerView data={data}/></ErrorBoundary>}
         {activeTab === "margin"       && <ErrorBoundary key="margin"><MarginView data={data}/></ErrorBoundary>}
         {activeTab === "season"       && <ErrorBoundary key="season"><SeasonView data={data}/></ErrorBoundary>}
-        {activeTab === "connect"      && <ErrorBoundary key="connect"><ConnectView
+        {activeTab === "connect"      && <ErrorBoundary key="connect"><ConnectView showHealth={isAdminRole(role)}
                                     sheetUrl={sheetUrl}
                                     sheetViewUrl={sheetViewUrl}
                                     syncing={syncing}

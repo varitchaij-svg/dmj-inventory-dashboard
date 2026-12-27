@@ -7288,7 +7288,9 @@ function LabelPrintView({ data, initItems, onInitConsumed }) {
   const [printMode, setPrintMode] = uS("a4");
   // แบบ PDF พิมพ์ได้ทันทีโดยไม่ต้องเลือกสินค้า
   const isStaticTemplate = printMode === "greenery" || printMode === "hangTags";
-  const templatePdf = printMode === "hangTags" ? "dmj-hang-tags.pdf" : "greenery-sticker-long-flag.pdf";
+  const [tagCount, setTagCount] = uS(10);
+  const tagPdf = tagCount === 10 ? "dmj-hang-tags.pdf" : `dmj-hang-tags-${tagCount}.pdf`;
+  const templatePdf = printMode === "hangTags" ? tagPdf : "greenery-sticker-long-flag.pdf";
   const templateTitle = printMode === "hangTags" ? "ป้ายห้อย DMJ" : "Greenery Long Flag";
   const templateFrameRef = React.useRef(null);
   // กลุ่ม Format ที่มาจากหน้า "สรุปสินค้าออกจากคลัง" (เลือกให้เองตามหมวด) — [{mode,items}]
@@ -7721,7 +7723,7 @@ ${labelsHTML}
                 : printMode === "sticker3"
                 ? "สติ๊กเกอร์ Direct Thermal · 32×25mm · Roll · gap 3mm · 3 ช่อง/แถว (หน้ากว้าง 102mm)"
                 : printMode === "hangTags"
-                ? "A4 แนวตั้ง · 2 คอลัมน์ × 5 แถว = 10 ใบต่อแผ่น"
+                ? "A4 แนวตั้ง · เลือกขนาดป้ายด้านล่าง แล้วพิมพ์ที่ 100%"
                 : printMode === "greenery"
                 ? "Static Template · A4 · 3×17 = 51 ดวง/หน้า · ไม่ต้องเลือกสินค้า พิมพ์ได้ทันที"
                 : "สติ๊กเกอร์ · 50×25mm · gap 3mm · แถวเดียว"}
@@ -7734,6 +7736,16 @@ ${labelsHTML}
               ต้องไปกดยืนยันที่หน้า <b>“สรุปสินค้าออกจากคลัง”</b>
             </div>
           </div>
+          {printMode === "hangTags" && (
+            <label>ขนาดป้ายต่อใบ
+              <select value={tagCount} onChange={e => setTagCount(Number(e.target.value))}
+                      style={{display:"block",padding:8,font:"inherit",maxWidth:"100%"}}>
+                <option value={10}>10 × 5 ซม. · 10 ใบ</option>
+                <option value={12}>9.5 × 4.75 ซม. · 12 ใบ</option>
+                <option value={15}>9.5 × 4 ซม. · 15 ใบ</option>
+              </select>
+            </label>
+          )}
           {(isStaticTemplate || (printMode === "card" ? cardList.length : labelList.length) > 0) && (
             <div className="page-actions">
               {printMode === "a4" ? (
@@ -7809,7 +7821,7 @@ ${labelsHTML}
             {id:"card",     label:"📇 การ์ดสินค้า", sub:"QR + จำนวนเข้า · 9/หน้า"},
             {id:"sticker",  label:"🏷️ สติ๊กเกอร์", sub:"50×25mm · แถวเดียว"},
             {id:"sticker3", label:"🏷️ สติ๊กเกอร์ 32×25 — 3 ช่อง", sub:"32×25mm · Roll · Gap 3mm · 3 ช่อง"},
-            {id:"hangTags", label:"🏷️ A4 — ป้ายห้อย DMJ", sub:"100×50 มม. · 10 ใบ/หน้า · มีเส้นประ"},
+            {id:"hangTags", label:"🏷️ A4 — ป้ายห้อย DMJ", sub:"10, 12 หรือ 15 ใบ/หน้า · มีเส้นประ"},
             {id:"greenery", label:"📄 A4 — Greenery Sticker Long Flag", sub:"Static Template · พิมพ์ได้ทันที"},
           ].map(m => (
             <button key={m.id} onClick={() => setPrintMode(m.id)} style={{
@@ -8042,7 +8054,7 @@ ${labelsHTML}
            .no-print เช่นกัน ด้วยเหตุผลเดียวกัน) */
         <div style={{maxWidth:600,margin:"0 auto"}}>
           {printMode === "hangTags" && (
-            <p>เลือก A4 และขนาดจริง 100% ในหน้าต่างพิมพ์ เพิ่มจำนวนสำเนาได้ตามต้องการ เช่น 3 สำเนาได้ 30 ป้าย</p>
+            <p>เลือก A4 และขนาดจริง 100% ในหน้าต่างพิมพ์ เพิ่มจำนวนสำเนาได้ตามต้องการ เช่น 3 สำเนาได้ {tagCount * 3} ป้าย</p>
           )}
           <a href={templatePdf} target="_blank" rel="noopener noreferrer">เปิด PDF {templateTitle} ในแท็บใหม่</a>
           <iframe key={templatePdf} ref={templateFrameRef}

@@ -481,6 +481,18 @@ function dmjScrollToSku(attr, sku, onResult) {
 }
 
 function NotiBell({ onNavigate }) {
+  const supportsAlerts = "Notification" in window && "serviceWorker" in navigator;
+  const [alerts, setAlerts] = useState(() => supportsAlerts && Notification.permission === "granted" && localStorage.getItem("dmj_device_alerts") === "1");
+  const [alertError, setAlertError] = useState(false);
+  async function toggleAlerts() {
+    try {
+      setAlertError(false);
+      if (!alerts && await Notification.requestPermission() !== "granted") throw new Error();
+      if (!alerts && !await navigator.serviceWorker.getRegistration()) throw new Error();
+      localStorage.setItem("dmj_device_alerts", alerts ? "0" : "1");
+      setAlerts(!alerts);
+    } catch { setAlertError(true); }
+  }
   const [items, setItems] = useState([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
@@ -499,7 +511,7 @@ function NotiBell({ onNavigate }) {
   const base = (typeof GOOGLE_SHEET_URL !== 'undefined') ? GOOGLE_SHEET_URL : null;
 
   const fetchNotis = useCallback(() => {
-    if (!base || busy.current || !navigator.onLine) return;
+    if (!base || busy.current || document.hidden || !navigator.onLine) return;
     const tok = localStorage.getItem("dmj_session_token");
     if (!tok) return;                          // ยังไม่ล็อกอิน → ไม่มีอะไรให้ดึง
     busy.current = true;
@@ -516,7 +528,14 @@ function NotiBell({ onNavigate }) {
         const n = Number(d.unread) || 0;
         // เด้งเสียงเฉพาะตอน "เพิ่มขึ้นจริง" หลังโหลดรอบแรกไปแล้ว —
         // ไม่งั้นเปิดแอปมาทีไรก็ติ๊งทุกครั้งทั้งที่ไม่มีอะไรใหม่
-        if (prevUnread.current != null && n > prevUnread.current) notiPing();
+        if (prevUnread.current != null && n > prevUnread.current) {
+          notiPing();
+          if (supportsAlerts && localStorage.getItem("dmj_device_alerts") === "1" && Notification.permission === "granted") {
+            navigator.serviceWorker.getRegistration().then(reg => reg?.showNotification("DMJ", {
+              body: "มีการแจ้งเตือนที่ยังไม่ได้อ่าน " + n + " รายการ", tag:"dmj-inbox", icon:"icon-192.png"
+            })).catch(() => setAlertError(true));
+          }
+        }
         prevUnread.current = n;
         setUnread(n);
       })
@@ -598,6 +617,10 @@ function NotiBell({ onNavigate }) {
               </div>
             </div>
 
+            {supportsAlerts && <div style={{padding:"6px 12px",fontSize:12}}>
+              <button className="noti-readall" onClick={toggleAlerts}>{alerts ? "ปิด" : "เปิด"}แจ้งเตือนบนเครื่องขณะใช้เว็บ</button>
+              {alertError && <div>ตรวจสิทธิ์แจ้งเตือนในการตั้งค่าเครื่อง</div>}
+            </div>}
             <div className="noti-list">
               {items.length === 0 ? (
                 <div className="noti-empty">

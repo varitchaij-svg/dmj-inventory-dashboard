@@ -2468,6 +2468,7 @@ const ATT_PHOTO_PURGE_MAX = 200;          // ต่อรอบ — กันร
 const ATT_SESSION_KEEP_DAYS = 7;          // เก็บเซสชันหมดอายุไว้อีก 7 วันเผื่อไล่ดูย้อนหลัง
 
 function dailyAttendanceMaintenance() {
+  try { dmjBackupOnce_(); } catch (err) { Logger.log('Drive backup: ' + err); }
   const ss = SpreadsheetApp.openById(SHEET_ID);
   const out = [];
   // แต่ละงานพังแยกกันได้ — ห้ามให้งานเดียวล้มแล้วอีก 2 งานไม่ได้รัน
@@ -3204,6 +3205,10 @@ function doGet(e) {
 
     // Health check: สัญญาณสุขภาพระบบ (จำนวนสินค้า, หน้าร้าน/คลังเป็น 0, ติดลบ, orphan, ค้างรับ)
     // ใช้ตรวจระบบจากภายนอกได้โดยไม่ต้องดึง payload เต็ม (token-gated แล้วด้านบน)
+    if (e && e.parameter && e.parameter.action === 'dmjHealth') {
+      return ContentService.createTextOutput(JSON.stringify(dmjHealth_(e.parameter.sessionToken)))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
     if (e && e.parameter && e.parameter.action === 'selfcheck') {
       return ContentService.createTextOutput(JSON.stringify(computeHealth_()))
         .setMimeType(ContentService.MimeType.JSON);
@@ -8058,6 +8063,13 @@ function syncZortToColumn_(warehousecode, colIndex, cachedProducts) {
     }
   }
 
+  const changes = [];
+  function queueCell(row, col, value) {
+    if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('Invalid ZORT quantity');
+    if (data[row - 1][col - 1] === value) return;
+    const cell = String.fromCharCode(64 + col) + row;
+    changes.push({range: "'" + SHEET_PRODUCTS + "'!" + cell, values: [[value]]});
+  }
   let updated = 0, notFound = 0;
   for (let i = 1; i < data.length; i++) {
     const sku = String(data[i][COL_PROD_SKU - 1]).trim().toUpperCase();
@@ -8066,20 +8078,29 @@ function syncZortToColumn_(warehousecode, colIndex, cachedProducts) {
     if (zortMap[sku] !== undefined) {
       const row = i + 1;
       const useQty = (recentCounted[sku] !== undefined) ? recentCounted[sku] : zortMap[sku];
-      sheet.getRange(row, colIndex).setValue(useQty);                // qty (G หรือ H)
+      queueCell(row, colIndex, useQty);                // qty (G หรือ H)
       if (recentCounted[sku] !== undefined && recentCounted[sku] !== zortMap[sku]) {
         healItems.push({ sku: sku, qty: recentCounted[sku], warehousecode: warehousecode });
       }
-      if (zortNameMap[sku])  sheet.getRange(row, 3).setValue(zortNameMap[sku]);   // col C = ชื่อ
-      if (zortCatMap[sku])   sheet.getRange(row, 4).setValue(zortCatMap[sku]);    // col D = หมวด
-      if (zortTagMap[sku])   sheet.getRange(row, 6).setValue(zortTagMap[sku]);    // col F = TAG
-      if (zortPriceMap[sku]) sheet.getRange(row, 9).setValue(zortPriceMap[sku]);  // col I = ราคา
+      if (zortNameMap[sku])  queueCell(row, 3, zortNameMap[sku]);   // col C = ชื่อ
+      if (zortCatMap[sku])   queueCell(row, 4, zortCatMap[sku]);    // col D = หมวด
+      if (zortTagMap[sku])   queueCell(row, 6, zortTagMap[sku]);    // col F = TAG
+      if (zortPriceMap[sku]) queueCell(row, 9, zortPriceMap[sku]);  // col I = ราคา
       updated++;
     } else {
       notFound++;
     }
   }
 
+  // Only changed cells, preserving other columns and manual rows.
+  if (changes.length) {
+    SpreadsheetApp.flush();
+    if (typeof Sheets === 'undefined') {
+      changes.forEach(change => sheet.getRange(change.range.split('!')[1]).setValue(change.values[0][0]));
+    } else {
+      Sheets.Spreadsheets.Values.batchUpdate({valueInputOption:'RAW', data:changes}, ss.getId());
+    }
+  }
   SpreadsheetApp.flush();
   invalidateCache_();
   if (healItems.length) {
@@ -8966,6 +8987,7 @@ function fsOosAlertMax_() {
 }
 
 function syncZortBoth() {
+  try { dmjBackupOnce_(); } catch (err) { Logger.log('Drive backup: ' + err); }
   // PERF: fetch แต่ละ warehouse ครั้งเดียว แล้วส่ง cached products ให้ sub-functions
   // เพื่อลดจำนวน ZORT API calls จาก 4+ ครั้ง → 2 ครั้ง (WH_SAI5 + WH_FRONTSTORE)
   Logger.log("syncZortBoth: fetching products from ZORT (WH_SAI5)...");
@@ -12790,6 +12812,10 @@ function linePush_(channel, messages, target) {
     payload: JSON.stringify({ to: to, messages: messages })
   });
   var code = res.getResponseCode();
+  if (code === 400 && messages.some(m => m.mention)) {
+    // LINE Messaging API accepts plain text without mention metadata.
+    return linePush_(channel, messages.map(m => m.mention ? {type:'text', text:m.text} : m), target);
+  }
   var body = res.getContentText() || "";
   var quota = code === 429 || /monthly limit|exceed|quota/i.test(body);
   if (code !== 200) Logger.log("linePush_ " + channel + " " + code + ": " + body.slice(0, 200));
@@ -13000,7 +13026,7 @@ function drainNotiQueue() {
         if (flushNow) {
           var res = pushOrderBatch_(ch, orders.map(function(x){ return x.payload; }), isDaily);
           if (res.ok) { orders.forEach(function(x){ sent.push(x.row); }); }
-          else { orders.forEach(function(x){ retry.push({ row: x.row, attempts: x.attempts, quota: res.quota }); }); }
+          else { orders.forEach(function(x){ retry.push({ row: x.row, attempts: x.attempts, quota: res.quota, code: res.code }); }); }
           sends++;
           if (res.quota) return;   // channel ชนลิมิต → หยุด channel นี้ทั้งรอบ
         }
@@ -13018,7 +13044,7 @@ function drainNotiQueue() {
         var r2 = linePush_(ch, msgs, x.target);
         sends++;
         if (r2.ok) sent.push(x.row);
-        else { retry.push({ row: x.row, attempts: x.attempts, quota: r2.quota }); if (r2.quota) break; }
+        else { retry.push({ row: x.row, attempts: x.attempts, quota: r2.quota, code: r2.code }); if (r2.quota) break; }
       }
     });
 
@@ -13034,7 +13060,7 @@ function drainNotiQueue() {
       sh.getRange(x.row, NOTI_COL.ATTEMPTS).setValue(att);
       if (att >= maxAttempts) {
         sh.getRange(x.row, NOTI_COL.STATUS).setValue('failed');
-        sh.getRange(x.row, NOTI_COL.LASTERR).setValue(x.quota ? 'quota/limit' : 'push failed');
+        sh.getRange(x.row, NOTI_COL.LASTERR).setValue(x.quota ? 'quota/limit' : (x.code ? 'LINE HTTP ' + x.code : 'ตรวจ token และปลายทาง LINE'));
       } else {
         // backoff: quota → 30 นาที, error ทั่วไป → 2^att นาที (cap 15)
         var delayMin = x.quota ? 30 : Math.min(15, Math.pow(2, att));
@@ -17003,6 +17029,7 @@ function backupToSupabase_() {
       p_source: 'gas',
     }, cfg);
     if (resp.code >= 200 && resp.code < 300) {
+      PropertiesService.getScriptProperties().setProperty('DMJ_SUPABASE_OK', snapshotDate);
       Logger.log('[supabaseBackup] สำเร็จ ' + snapshotDate + ' → ' + resp.body);
       return { ok: true, snapshotDate: snapshotDate, result: resp.body };
     }
@@ -17018,7 +17045,11 @@ function backupToSupabase_() {
 
 // trigger รายวันเรียกตัวนี้
 function backupDailyToSupabase() {
-  return backupToSupabase_();
+  const result = backupToSupabase_();
+  if (!result.ok && !result.skipped) {
+    pushInappNoti_({audience:'role:owner,dev', title:'สำรอง Supabase ไม่สำเร็จ', tab:'connect', dedupKey:'supabase-' + new Date().toISOString().slice(0,10)});
+  }
+  return result;
 }
 
 // รันทดสอบสำรองทันที (ดูผลใน Log)
@@ -17792,4 +17823,69 @@ function reserveFormHandler_(ss, data, actor) {
     return ok({ created:true, formId:formId, prefix:prefix, model:model,
                 axis:axis, familyId:familyId||null, baseName:baseName });
   } finally { lock.releaseLock(); }
+}
+
+function dmjCellCount_(ss) {
+  return ss.getSheets().reduce((total, sh) => total + sh.getMaxRows() * sh.getMaxColumns(), 0);
+}
+
+function dmjBackupOnce_() {
+  const props = PropertiesService.getScriptProperties();
+  const day = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd');
+  if (props.getProperty('DMJ_COPY_OK') === day) return;
+  const lock = LockService.getUserLock();
+  if (!lock.tryLock(100)) return;
+  try {
+    if (props.getProperty('DMJ_COPY_OK') === day) return;
+    const folderId = props.getProperty('DMJ_COPY_FOLDER');
+    const folder = folderId ? DriveApp.getFolderById(folderId) : DriveApp.createFolder('DMJ Sheet Backups');
+    if (!folderId) props.setProperty('DMJ_COPY_FOLDER', folder.getId());
+    const name = 'DMJ Backup ' + day + (day.endsWith('-01') ? ' Monthly' : '');
+    const files = folder.getFilesByName(name);
+    const file = files.hasNext() ? files.next() : DriveApp.getFileById(SHEET_ID).makeCopy(name, folder);
+    const original = SpreadsheetApp.openById(SHEET_ID);
+    const copy = SpreadsheetApp.openById(file.getId());
+    const tabs = copy.getSheets().map(sh => sh.getName());
+    function skuList(book) {
+      const stock = book.getSheetByName(SHEET_PRODUCTS);
+      return stock.getRange(3, 2, stock.getLastRow() - 2, 1).getDisplayValues().map(row => row[0]);
+    }
+    if (original.getSheets().some(sh => !tabs.includes(sh.getName())) ||
+        JSON.stringify(skuList(original)) !== JSON.stringify(skuList(copy))) {
+      file.setName(name + ' (verify ' + Date.now() + ')');
+      throw new Error('Sheet copy mismatch');
+    }
+    props.setProperties({DMJ_COPY_OK: day, DMJ_COPY_ID: file.getId(), DMJ_COPY_ERROR: ''});
+    const cells = dmjCellCount_(original);
+    if (cells >= 7000000) pushInappNoti_({audience:'role:owner,dev', title:'พื้นที่ Google Sheets ใช้ไป ' + Math.round(cells/100000) + '%', tab:'connect', dedupKey:'capacity-' + day});
+  } catch (err) {
+    Logger.log('DMJ copy: ' + err);
+    props.setProperty('DMJ_COPY_ERROR', day);
+    pushInappNoti_({audience:'role:owner,dev', title:'ตรวจสอบสำเนา Google Sheets ไม่สำเร็จ', tab:'connect', dedupKey:'copy-error-' + day});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function dmjHealth_(token) {
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const session = resolveSession_(ss, token);
+  if (!session || session.status !== 'active' || !isAdminRole_(session.role)) return {ok:false};
+  const props = PropertiesService.getScriptProperties();
+  function countStatus(name, column, status) {
+    const sh = ss.getSheetByName(name);
+    if (!sh) return null;
+    if (sh.getLastRow() < 2) return 0;
+    return sh.getRange(2, column, sh.getLastRow()-1, 1).getValues().filter(row => row[0] === status).length;
+  }
+  const stock = Object.values(readQtyByLocation_());
+  return {
+    ok:true, cells:dmjCellCount_(ss), products:stock.length,
+    negative:stock.filter(item => item.qtyStore < 0 || item.qtyWH < 0).length,
+    zort:countStatus(SHEET_ZORT_FAILED, 4, 'รอตรวจ'),
+    failed:countStatus(SHEET_NOTI_QUEUE, 9, 'failed'),
+    pending:countStatus(SHEET_NOTI_QUEUE, 9, 'pending'),
+    drive:props.getProperty('DMJ_COPY_OK'), copyError:props.getProperty('DMJ_COPY_ERROR'),
+    supabase:props.getProperty('DMJ_SUPABASE_OK')
+  };
 }
