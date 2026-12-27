@@ -1567,6 +1567,9 @@
     try { window._distManifestPre = fetch('dist/manifest.json'); } catch (_) { window._distManifestPre = null; }
     var _useDistHint = false;
     try { _useDistHint = localStorage.getItem('dmj_use_dist') === '1'; } catch (_) {}
+    if (!_useDistHint && window.DecompressionStream && window.crypto && crypto.subtle) {
+      window._snapshotPre = fetch('jsx-snapshot.bin').catch(function () { return null; });
+    }
     window._jsxPre = {}; window._jsxPreUrl = {};
     window._jsxSrcList.forEach(function (s) {
       var url = _useDistHint ? ('dist/' + s.replace(/\.jsx$/, '.js')) : s;
@@ -1722,8 +1725,10 @@
     if (!window.DecompressionStream || !window.crypto || !crypto.subtle) return null;
     try {
       if (!snapshotPromise) {
-        snapshotPromise = fetch('jsx-snapshot.bin').then(function (response) {
-          if (!response.ok) return null;
+        var pending = window._snapshotPre || fetch('jsx-snapshot.bin');
+        window._snapshotPre = null;
+        snapshotPromise = pending.then(function (response) {
+          if (!response || !response.ok || !response.body) return null;
           return new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json();
         });
       }
@@ -1830,10 +1835,6 @@
     return compileJsx(src);
   }
 
-  function loadJsx(src) {
-    return getCode(src).then(function (code) { injectCode(code); });
-  }
-
   /* อ่าน dist/manifest.json — คืน true เฉพาะเมื่อ precompile "เปิดใช้จริง" (มี build มา)
      ไม่มี/อ่านไม่ได้/enabled:false → false → เดินเส้นทางเดิม compile .jsx ในเบราว์เซอร์
      (= deploy โค้ดนี้โดยยังไม่ตั้ง build ก็ไม่มีอะไรเปลี่ยน — ปลอดภัย) */
@@ -1848,9 +1849,6 @@
     } catch (_) { return false; }
   }
 
-  /* โหลด ui ก่อน จากนั้นเตรียม views-main/analytics/quote/attendance พร้อมกัน
-     แล้ว inject ตามลำดับ (views-main ก่อนเสมอ, views-quote ใช้ component จากทั้งคู่) */
-  // i18n.jsx ต้องโหลด "ก่อน" ui.jsx — ui.jsx ใช้ t()/useLang()/DMJ_LANGS จากไฟล์นี้
   window._appBoot = loadDistManifest()
     .then(function (useDist) {
       window._USE_DIST = useDist;
@@ -1859,19 +1857,10 @@
         if (useDist) localStorage.setItem('dmj_use_dist', '1');
         else localStorage.removeItem('dmj_use_dist');
       } catch (_) {}
-      return loadJsx('i18n.jsx');
+      // Resolve files together. Inject in the original order for global dependencies.
+      return Promise.all(window._jsxSrcList.map(getCode));
     })
-    .then(function () { return loadJsx('ui.jsx'); })
-    .then(function () {
-      return Promise.all([getCode('views-main.jsx'), getCode('views-analytics.jsx'), getCode('views-quote.jsx'), getCode('views-attendance.jsx')]);
-    })
-    .then(function (codes) {
-      injectCode(codes[0]); /* views-main ก่อน */
-      injectCode(codes[1]); /* views-analytics หลัง */
-      injectCode(codes[2]); /* views-quote */
-      injectCode(codes[3]); /* views-attendance สุดท้าย (ก่อน app.jsx) */
-      return loadJsx('app.jsx');
-    })
+    .then(function (codes) { codes.forEach(injectCode); })
     .then(function () { snapshotPromise = null; window.dmjMark('jsx-ready'); })
     .catch(function (err) {
       console.error('[boot]', err); window.dmjMark('jsx-error'); window.dmjSaveTrace();

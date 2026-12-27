@@ -3145,9 +3145,10 @@ function doGet(e) {
         return ContentService.createTextOutput(JSON.stringify({ rows: [] }))
           .setMimeType(ContentService.MimeType.JSON);
       }
-      const vals = sh.getDataRange().getValues();
-      // skip header row (row 0), เอา 200 แถวล่าสุด แล้ว reverse ให้ใหม่สุดขึ้นก่อน
-      const rows = vals.slice(1).slice(-200).reverse().map(function(r) {
+      const last = sh.getLastRow();
+      const count = Math.min(200, Math.max(0, last - 1));
+      const vals = count ? sh.getRange(last - count + 1, 1, count, 5).getValues() : [];
+      const rows = vals.reverse().map(function(r) {
         return {
           ts:       r[0] ? new Date(r[0]).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" }) : "",
           actor:    r[1] || "",
