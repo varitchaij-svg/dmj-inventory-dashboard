@@ -50,8 +50,7 @@ const ROLE_TABS = {
   // ("margin" ซ่อนไว้ก่อน — ยังไม่มีต้นทุนซื้อจริง · โค้ด MarginView คงไว้ ค่อยเพิ่ม id กลับเมื่อพร้อม)
   owner:      ["attendance","overview","customers","pos","quotefollowup","categories","stock","orders","tracking","frontstore","ordersummary","transfers","storage","stockcount","newproduct","deadstock","trends","season","mtojobs","labels","upload","connect","auditlog","staff","staffperf","atttoday","attreport"],
   employee:   ["attendance","categories","trends","stock","storage","frontstore","transfers","orders","tracking","ordersummary","mtojobs","labels"],
-  // role อื่น (employee/warehouse/frontstore/saler) ไม่มี "เพิ่มเติม" — โชว์ทุกแท็บบนแถบเลื่อนแนวนอน
-  // (ต่างจาก owner/dev) ดังนั้นลำดับที่นี่แค่กำหนดว่าอันไหนอยู่ซ้ายสุด/เจอก่อนโดยไม่ต้องเลื่อน
+  // รายการนี้ระบุสิทธิ์ของแต่ละตำแหน่ง ส่วน STAFF_NAV จัดปุ่มบนแถบเมนู
   // whhome เป็นหน้า dashboard งานคลังวันนี้อยู่แล้ว (2nd) — พนักงานคลังกด whhome ก่อนแล้ว nav ต่อผ่าน tile ในนั้น
   warehouse:  ["attendance","whhome","orders","stock","stockcount","storage","categories","newproduct","ordersummary","tracking","mtojobs","labels"],
   // frontstore ดันขึ้นเป็นตัวที่ 2 — งานหลักของ role นี้คือ "เช็คหน้าร้าน" ไม่ใช่ "สินค้า & สั่ง"
@@ -127,6 +126,14 @@ const HOME_SHORTCUTS = {
   saler: [["categories", "ค้นหาสินค้า"], ["pos", "ขายและออกบิล"], ["quotefollowup", "ใบเสนอราคา"], ["attendance", "ลงเวลา"]],
   storedevice: [["categories", "ค้นหาสินค้า"], ["pos", "ขายและออกบิล"], ["quotefollowup", "ใบเสนอราคา"], ["atttoday", "ใครเข้างานวันนี้"]],
   employee: [["attendance", "ลงเวลา"], ["categories", "ค้นหาสินค้า"], ["mtojobs", "งานจัดพิเศษ"]],
+};
+
+const STAFF_NAV = {
+  frontstore: [["categories", "ค้นสินค้า"], ["frontstore", "เช็กหน้าร้าน"], ["orders", "สั่งของ"]],
+  warehouse: [["orders", "จัดสินค้า"], ["ordersummary", "ส่งสินค้า"], ["storage", "หาตำแหน่ง"]],
+  saler: [["categories", "ค้นสินค้า"], ["pos", "ขายสินค้า"], ["quotefollowup", "ใบเสนอราคา"]],
+  storedevice: [["categories", "ค้นสินค้า"], ["pos", "ขายสินค้า"], ["quotefollowup", "ใบเสนอราคา"]],
+  employee: [["attendance", "ลงเวลา"], ["categories", "ค้นสินค้า"]],
 };
 
 function HomeMenuView({ groups, role, roleLabel, staffName, tabBadge, work, assignedJobs, onCheck, onNav }) {
@@ -1382,10 +1389,8 @@ function App() {
   const [isOnline, setIsOnline] = usS(() => navigator.onLine);
   const [lastSaved, setLastSaved] = usS(null); // auto-save timestamp
   const [confirmAction, setConfirmAction] = usS(null); // { type:"clearLocal"|"logout" }
-  const [moreOpen, setMoreOpen] = usS(false); // dropdown "เพิ่มเติม" บน navtabs (owner)
+  const [moreOpen, setMoreOpen] = usS(false);
   const [ownerGroup, setOwnerGroup] = usS(null); // หมวดหลักที่ owner "แตะดู" อยู่ (null = ตามหมวดของ tab ปัจจุบัน)
-  const [moreRect, setMoreRect] = usS(null);  // position ของปุ่มเพิ่มเติม (fixed dropdown)
-  const moreButtonRef = React.useRef(null);
   const [installPrompt, setInstallPrompt] = usS(null);
   const [installDismissed, setInstallDismissed] = usS(() => !!ssGet("dmj_install_dismissed"));
   const [activeCheckRequest, setActiveCheckRequest] = usS(null); // check request ที่ fs/wh กำลังทำ
@@ -2250,19 +2255,13 @@ function App() {
   // ทุก role เข้าหน้าหลักได้เท่ากัน เพราะหน้านี้โชว์แค่เมนูที่ role นั้นมีสิทธิ์อยู่แล้ว
   const activeTab = (tab === HOME_TAB || allowedTabIds.includes(tab)) ? tab : (allowedTabIds[0] || "categories");
 
-  // แบ่งเมนูเป็น primary (บนแถบ) / secondary (ใน "เพิ่มเติม")
-  // owner: 5 ตัวแรก + "เพิ่มเติม" สำหรับที่เหลือ (แท็บเยอะ 17 แท็บ)
-  // role อื่น: โชว์ทุกแท็บบนแถบ ไม่มี "เพิ่มเติม" (แถบเลื่อนแนวนอนได้)
-  let primaryTabs, secondaryTabs;
-  if (isAdminRole(role)) {
-    // owner/dev: แสดง 5 ตัวแรก + เพิ่มเติม สำหรับที่เหลือ
-    primaryTabs   = visibleTabs.slice(0, 5);
-    secondaryTabs = visibleTabs.slice(5);
-  } else {
-    // role อื่น (employee/warehouse/frontstore/saler): โชว์ทุกแท็บ ไม่มี "เพิ่มเติม"
-    primaryTabs   = visibleTabs;
-    secondaryTabs = [];
-  }
+  const staffNav = !isAdminRole(role);
+  const staffLinks = new Map(STAFF_NAV[role] || STAFF_NAV.employee);
+  const primaryTabs = staffNav
+    ? Array.from(staffLinks.keys()).map(id => visibleTabs.find(tab => tab.id === id)).filter(Boolean)
+    : visibleTabs.slice(0, 5);
+  const primaryIds = new Set(primaryTabs.map(tab => tab.id));
+  const secondaryTabs = visibleTabs.filter(tab => !primaryIds.has(tab.id));
 
   // ── ทางด่วนสำหรับหน้าที่ไม่พึ่ง payload หลัก ─────────────────────────────
   // AttendanceView / AttendanceTodayView ยิง endpoint ของตัวเอง ส่วน TransferView
@@ -2381,7 +2380,7 @@ function App() {
       />
 
       {/* ─── Top Nav ─── */}
-      <nav className="topnav">
+      <nav className={staffNav ? "topnav topnav-staff" : "topnav"}>
         <div className="topnav-inner">
           {/* โลโก้ = ปุ่มกลับ "หน้าหลัก" (เมนูทั้งหมดของตำแหน่งนี้) — ต้องเป็น <button> จริง
               ไม่ใช่ div ที่มี onClick เพื่อให้กดด้วยคีย์บอร์ด/โปรแกรมอ่านหน้าจอได้ตามปกติ
@@ -2403,7 +2402,10 @@ function App() {
             </div>
           </button>
 
-          <div className={isAdminRole(role) ? "owner-nav" : "navtabs"} role="tablist">
+          <div className={staffNav ? "navtabs staff-nav no-print" : "owner-nav"} role="tablist"
+               aria-label={t("เมนูทั้งหมด")} onKeyDown={event => {
+                 if (event.key === "Escape") setMoreOpen(false);
+               }}>
             {isAdminRole(role) && ownerNav ? (() => {
               const dg = ownerNav.groups.find(g => g.id === ownerNav.displayId) || ownerNav.groups[0];
               return (
@@ -2453,33 +2455,33 @@ function App() {
               if (secondaryTabs.length > 0) {
                 return (
                   <>
-                    {primaryTabs.map(t => (
-                      <button key={t.id} role="tab"
-                              className={`navtab${activeTab===t.id?' active':''}`}
-                              onClick={() => { handleSetTab(t.id); setMoreOpen(false); }}>
-                        {t.icon}<span>{tabText(t)}</span>
+                    {staffNav && (
+                      <button type="button" role="tab" data-nav-tab={HOME_TAB} aria-selected={activeTab === HOME_TAB}
+                              className={`navtab${activeTab === HOME_TAB ? " active" : ""}`}
+                              onClick={() => { setMoreOpen(false); handleSetTab(HOME_TAB); }}>
+                        <span aria-hidden="true">⌂</span><span>{t("วันนี้")}</span>
+                      </button>
+                    )}
+                    {primaryTabs.map(tab => (
+                      <button type="button" key={tab.id} role="tab" data-nav-tab={tab.id} aria-selected={activeTab === tab.id}
+                              className={`navtab${activeTab === tab.id ? " active" : ""}`}
+                              onClick={() => { handleSetTab(tab.id); setMoreOpen(false); }}>
+                        {tab.icon}<span>{staffNav ? t(staffLinks.get(tab.id)) : tabText(tab)}</span>
                       </button>
                     ))}
-                    <div style={{position:"relative"}}>
-                      <button ref={moreButtonRef} role="tab"
-                              className={`navtab${secondaryTabs.some(t=>t.id===activeTab)||moreOpen?' active':''}`}
-                              onClick={() => {
-                                if (!moreOpen && moreButtonRef.current) {
-                                  setMoreRect(moreButtonRef.current.getBoundingClientRect());
-                                }
-                                setMoreOpen(v => !v);
-                              }}>
-                        <span style={{fontSize:18,lineHeight:1}}>⋯</span>
-                        <span>{t("เพิ่มเติม")}</span>
-                      </button>
-                    </div>
+                    <button type="button" role="tab" aria-expanded={moreOpen} aria-selected={secondaryTabs.some(tab => tab.id === activeTab)}
+                            className={`navtab${secondaryTabs.some(tab => tab.id === activeTab) || moreOpen ? " active" : ""}`}
+                            onClick={() => setMoreOpen(v => !v)}>
+                      <span aria-hidden="true" style={{fontSize:18,lineHeight:1}}>⋯</span>
+                      <span>{t("เพิ่มเติม")}</span>
+                    </button>
                     {moreOpen && (
                       <>
                         {/* backdrop */}
                         <div onClick={() => setMoreOpen(false)}
                              style={{position:"fixed",inset:0,zIndex:399,background:"rgba(0,0,0,.35)",backdropFilter:"blur(2px)"}}/>
                         {/* bottom sheet */}
-                        <div style={{
+                        <div role="region" aria-label={t("เมนูเพิ่มเติม")} style={{
                           position:"fixed", left:0, right:0, bottom:0, zIndex:400,
                           background:"var(--paper)",
                           borderRadius:"20px 20px 0 0",
@@ -2490,13 +2492,16 @@ function App() {
                           {/* handle + title */}
                           <div style={{textAlign:"center",padding:"10px 20px 4px",flexShrink:0}}>
                             <div style={{width:40,height:4,borderRadius:2,background:"var(--bdr)",margin:"0 auto 10px"}}/>
-                            <div style={{fontSize:13,fontWeight:700,color:"var(--muted)"}}>{t("เมนูเพิ่มเติม")}</div>
+                            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
+                              <strong>{t("เมนูเพิ่มเติม")}</strong>
+                              <button type="button" className="btn ghost" onClick={() => setMoreOpen(false)}>{t("ปิด")}</button>
+                            </div>
                           </div>
                           {/* tab list */}
                           <div style={{overflowY:"auto",padding:"4px 12px 16px"}}>
                             <div style={{display:"grid",gridTemplateColumns:"minmax(0,1fr) minmax(0,1fr)",gap:8}}>
                               {secondaryTabs.map(t => (
-                                <button key={t.id}
+                                <button key={t.id} type="button" data-nav-tab={t.id}
                                         onClick={() => { handleSetTab(t.id); setMoreOpen(false); }}
                                         style={{
                                           display:"flex", flexDirection:"column", alignItems:"center",
@@ -2724,7 +2729,7 @@ function App() {
 
 
       {/* ─── Main ─── */}
-      <main className="main" data-screen-label={activeTab}>
+      <main className="main" data-staff-nav={staffNav ? "true" : undefined} data-screen-label={activeTab}>
         {/* ⚠️ ด่านเดียวที่กัน view ที่ต้องใช้ `data` ไม่ให้เจอ null
             (ยกเว้นแท็บลงเวลา / ประวัติโอน / หน้าหลัก) อ่าน data.products/data.orders ตรง ๆ แล้วจะจอขาว
             เงื่อนไขต้องตรงกับ NO_DATA_TABS ข้างบนเป๊ะ ๆ */}

@@ -840,6 +840,118 @@ function dmjThaiKey(s) {
     .replace(/(.)\1+/g, '$1');
 }
 
+function productSearchText(value) {
+  return String(value ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function findProductByCode(products, value) {
+  const code = productSearchText(value);
+  if (!code) return null;
+  const sku = products.find(product => productSearchText(product.sku) === code);
+  if (sku) return sku;
+  const matches = products.filter(product => productSearchText(product.barcode) === code);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function rankProductSearch(products, query, allowThaiFallback = true) {
+  const full = productSearchText(query);
+  if (!full) return products;
+  const words = full.split(" ");
+  const thaiWords = words.map(word => /[ก-๙]/.test(word) ? dmjThaiKey(word) : "");
+  const ranked = [[], [], [], [], []];
+  const fallback = [];
+  const useThai = allowThaiFallback && thaiWords.some(Boolean);
+  for (const product of products) {
+    const sku = productSearchText(product.sku);
+    const barcode = productSearchText(product.barcode);
+    const name = productSearchText(product.name);
+    const category = productSearchText(product.category || product.cat);
+    const color = productSearchText(product.color?.name || (typeof product.color === "string" ? product.color : ""));
+    const size = productSearchText(product.size);
+    const aliases = productSearchText(product.aliases);
+    const haystack = [sku, barcode, name, category, color, size, aliases].join(" ");
+    if (sku === full) ranked[0].push(product);
+    else if (barcode === full) ranked[1].push(product);
+    else if (name === full || sku.startsWith(full)) ranked[2].push(product);
+    else if (name.includes(full)) ranked[3].push(product);
+    else if (words.every(word => haystack.includes(word))) ranked[4].push(product);
+    else if (useThai) {
+      const thaiName = [name, category, color, aliases].map(dmjThaiKey);
+      if (words.every((word, index) => haystack.includes(word) ||
+          (thaiWords[index] && thaiName.some(field => field.includes(thaiWords[index]))))) {
+        fallback.push(product);
+      }
+    }
+  }
+  const exact = ranked.flat();
+  return exact.length ? exact : fallback;
+}
+
+function useProductSearchQuery(screen) {
+  const role = ssGet("dmj_role") || "";
+  const key = "dmj_product_search_" + role + "_" + screen;
+  const [query, setQuery] = useState(() => ssGet(key) || "");
+  const updateQuery = value => {
+    setQuery(value);
+    ssSet(key, value);
+  };
+  return [query, updateQuery];
+}
+
+function ProductSearchPicker({ query, results, onPick }) {
+  const [page, setPage] = useState(1);
+  const [available, setAvailable] = useState(false);
+  const [maxPrice, setMaxPrice] = useState("");
+  useEffect(() => { setPage(1); }, [query, available, maxPrice]);
+  if (!query.trim()) return null;
+  const shown = results.filter(product =>
+    (!available || Number(product.qtyStore) > 0 || Number(product.qtyWH) > 0) &&
+    (maxPrice === "" || (product.price !== "" && product.price != null && Number(product.price) <= Number(maxPrice)))
+  );
+  const limit = page * 20;
+  return (
+    <div>
+      <details style={{marginTop: 8}}>
+        <summary>ตัวกรองการค้นหา</summary>
+        <div className="product-search-filters">
+          <label><input type="checkbox" checked={available} onChange={event => setAvailable(event.target.checked)}/> มีของในร้านหรือคลัง</label>
+          <label>ราคาสูงสุด <input type="number" min="0" value={maxPrice} onChange={event => setMaxPrice(event.target.value)}/></label>
+        </div>
+      </details>
+      <div className="product-search-meta" role="status" style={{marginTop: 8}}>
+        {shown.length ? `พบ ${fmtN(shown.length)} รายการ` : "ไม่พบสินค้าที่ตรงกับคำค้นหรือตัวกรอง"}
+      </div>
+      {shown.length > 0 && (
+        <div className="product-search-results">
+          {shown.slice(0, limit).map(product => (
+            <button type="button" key={product.sku} className="product-search-result" onClick={() => onPick(product)}>
+              {product.imageUrl
+                ? <img src={product.imageUrl} alt="" loading="lazy" onError={event => { event.currentTarget.style.visibility = "hidden"; }}/>
+                : <span className="product-search-thumb" aria-hidden="true">📦</span>}
+              <span style={{flex: 1, minWidth: 0}}>
+                <span className="product-search-name">{product.name}</span>
+                <span className="product-search-meta">{[
+                  product.sku,
+                  product.category || product.cat,
+                  product.qtyStore != null && `หน้าร้าน ${fmtN(product.qtyStore)}`,
+                  product.qtyWH != null && `คลัง ${fmtN(product.qtyWH)}`,
+                ].filter(Boolean).join(" · ")}</span>
+              </span>
+              <strong>{fmtBfull(product.price)}</strong>
+              <span aria-hidden="true">＋</span>
+            </button>
+          ))}
+          {limit < shown.length && (
+            <button type="button" className="btn ghost" onClick={() => setPage(value => value + 1)}>
+              ดูเพิ่ม ({fmtN(shown.length - limit)})
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Make available everywhere
 Object.assign(window, {
   fmtN, fmtB, fmtBfull, fmtPct, monthLabel,
@@ -848,7 +960,7 @@ Object.assign(window, {
   dmjFetch, NotiBell, notiAgo, NOTI_TYPE_META, BootTrace, LangSwitcher,
   dmjRequestFocus, useSkuFocus, dmjScrollToSku,
   dmjRequestView, useViewIntent,
-  dmjThaiKey,
+  dmjThaiKey, rankProductSearch, findProductByCode, useProductSearchQuery, ProductSearchPicker,
 });
 
 if (typeof module !== 'undefined') module.exports = { resetCatColorMap, catColor, CAT_COLORS, notiAgo, dmjThaiKey };

@@ -158,12 +158,11 @@ async function navigateTo(page, role, tab) {
     return false;
   }
 
-  // role ทั่วไป: ทุกแท็บอยู่บนแถบเลื่อนแนวนอนเดียว ไม่มี "เพิ่มเติม"
-  await click(page.locator('.navtabs button', { hasText: label }));
+  const target = page.locator(`.staff-nav button[data-nav-tab="${tab}"]`);
+  await click(target);
   if (await onTab()) return true;
-  // เผื่อกรณีที่ role นั้นถูกปรับให้มี "เพิ่มเติม" ในอนาคต
-  if (await click(page.locator('.navtabs button', { hasText: 'เพิ่มเติม' }))) {
-    await click(page.locator('button', { hasText: label }));
+  if (await click(page.locator('.staff-nav button', { hasText: 'เพิ่มเติม' }))) {
+    await click(target);
   }
   return onTab();
 }
@@ -762,6 +761,15 @@ function startServer() {
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
         throw new Error('หน้าหลักกว้างเกินหน้าจอมือถือ');
       }
+      if (hmRole !== "owner") {
+        const staffNav = page.locator(".staff-nav");
+        const visibleBar = await staffNav.boundingBox();
+        if (!visibleBar || visibleBar.y + visibleBar.height < 842) throw new Error("เมนูมือถือไม่อยู่ด้านล่าง");
+        await staffNav.getByRole("tab", { name: "เพิ่มเติม" }).click();
+        const entries = await staffNav.locator('button[data-nav-tab]:visible').evaluateAll(buttons => buttons.map(button => button.dataset.navTab));
+        if (entries.length !== cards + 1 || new Set(entries).size !== entries.length) throw new Error("เมนูงานตามตำแหน่งไม่ครบหรือซ้ำ");
+        await staffNav.getByRole("button", { name: "ปิด", exact: true }).click();
+      }
       await page.screenshot({ path: path.join(SHOTS, `home__${hmRole}.png`) });
       await page.locator('.home-shortcuts').getByRole('button', { name: label, exact: true }).click();
       await page.locator(`main[data-screen-label="${target}"]`).waitFor({ timeout: 3000 });
@@ -772,6 +780,35 @@ function startServer() {
       note = `เมนูครบ ${cards} ใบ · เปิดทางลัดและเมนูเดิมได้`;
     } catch (e) { status = 'EXCEPTION'; note = String(e.message || e).slice(0, 140); }
     results.push({ role: 'interact', tab: `หน้าหลัก (${hmRole})`, status, note });
+    await page.close();
+  }
+
+  // คำสะกดที่คลาดแบบเดียวกันต้องค้นเจอในสี่หน้างาน
+  for (const [role, tab, placeholder] of [
+    ["warehouse", "categories", /ค้นหาสินค้าทั้งหมด/],
+    ["warehouse", "storage", /ค้นหาสินค้า \/ สแกนบาร์โค้ด/],
+    ["saler", "pos", /พิมพ์ชื่อ\/รหัส/],
+    ["saler", "quotefollowup", /ค้นหาชื่อสินค้า\/รหัส/],
+  ]) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    let status = 'ok', note = '';
+    try {
+      await page.goto(`${base}?role=${role}`, { waitUntil: "domcontentloaded", timeout: 30000 });
+      await page.waitForFunction(() => window.__BOOTED === true, { timeout: 30000 });
+      await page.addStyleTag({ content: homeCss });
+      if (!await navigateTo(page, role, tab)) throw new Error('เปิดหน้างานไม่ได้');
+      if (tab === "quotefollowup") await page.getByRole("button", { name: /สร้างใบเสนอราคาใหม่/ }).click();
+      const input = page.getByPlaceholder(placeholder).first();
+      await input.fill("ทรงสูง แจกันแกว");
+      if (tab === "pos" || tab === "quotefollowup") {
+        await page.getByRole("button", { name: /แจกันแก้วใส ทรงสูง.*VAS001/ }).click();
+        if (await input.inputValue() !== "") throw new Error('กดผลค้นหาแล้วไม่เพิ่มสินค้า');
+      } else {
+        await page.locator("main").getByText("แจกันแก้วใส ทรงสูง", { exact: true }).first().waitFor({ timeout: 5000 });
+      }
+      note = "พบ VAS001 จากคำสลับลำดับและสะกดคลาด";
+    } catch (error) { status = 'EXCEPTION'; note = String(error.message || error).slice(0, 180); }
+    results.push({ role: 'interact', tab: `ค้นหาสินค้า (${tab})`, status, note });
     await page.close();
   }
 

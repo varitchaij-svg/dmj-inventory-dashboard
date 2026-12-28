@@ -12583,15 +12583,9 @@ function PosView({ data, role }) {
 
   // ค้นสินค้า (multi-token AND) — โชว์เฉพาะที่ยังไม่อยู่ในตะกร้า, จำกัด 20
   const matches = uM(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return [];
-    const toks = q.split(/\s+/).filter(Boolean);
-    const inCart = new Set(cart.map(c => c.sku));
-    return products.filter(p => {
-      if (inCart.has(p.sku)) return false;
-      const hay = ((p.sku || "") + " " + (p.name || "") + " " + (p.category || "")).toLowerCase();
-      return toks.every(t => hay.includes(t));
-    }).slice(0, 20);
+    if (!search.trim()) return [];
+    const inCart = new Set(cart.map(item => item.sku));
+    return rankProductSearch(products.filter(product => !inCart.has(product.sku)), search);
   }, [search, products, cart]);
 
   function addToCart(p) {
@@ -12658,9 +12652,13 @@ function PosView({ data, role }) {
     if (e.key !== "Enter") return;
     const q = search.trim().toLowerCase();
     if (!q) return;
-    let hit = products.find(p => String(p.sku || "").toLowerCase() === q);
-    if (!hit && matches.length === 1) hit = matches[0];
-    if (!hit) { showToast("warn", "ไม่พบสินค้า: " + search.trim(), "🔍"); return; }
+    const byCode = findProductByCode(products, q);
+    const direct = byCode ? [] : rankProductSearch(products, q, false);
+    const hit = byCode || (direct.length === 1 ? direct[0] : null);
+    if (!hit) {
+      showToast("warn", matches.length ? "เลือกสินค้าจากผลค้นหาเพื่อยืนยันรหัส" : "ไม่พบสินค้า: " + search.trim(), "🔍");
+      return;
+    }
     const idx = cart.findIndex(c => c.sku === hit.sku);
     if (idx >= 0) { patchItem(idx, { qty: (Number(cart[idx].qty) || 0) + 1 }); setSearch(""); }
     else addToCart(hit);
@@ -12908,27 +12906,7 @@ function PosView({ data, role }) {
         <input value={search} onChange={e => setSearch(e.target.value)} onKeyDown={handleScanEnter}
           placeholder={online ? "พิมพ์ชื่อ/รหัสสินค้า" : "พิมพ์ชื่อ/รหัส หรือ ยิงบาร์โค้ด"} style={inp} autoFocus/>
         {!online && <div style={{ fontSize: 11, color: "var(--muted)", marginTop: 4 }}>💡 เครื่องสแกนบาร์โค้ด: ยิงแล้วเพิ่มลงบิลอัตโนมัติ (ยิงซ้ำ = บวกจำนวน)</div>}
-        {matches.length > 0 && (
-          <div style={{ marginTop: 8, border: "1px solid #eee", borderRadius: 8, maxHeight: 300, overflowY: "auto" }}>
-            {matches.map(p => (
-              <div key={p.sku} onClick={() => addToCart(p)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 12px", borderBottom: "1px solid #f3f4f6", cursor: "pointer", gap: 10 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-                  {p.imageUrl
-                    ? <img src={p.imageUrl} loading="lazy" style={{ width: 44, height: 44, objectFit: "cover", borderRadius: 6, flexShrink: 0, background: "#f3f4f6" }} onError={e => { e.target.style.display = "none"; }}/>
-                    : <div style={{ width: 44, height: 44, borderRadius: 6, background: "#f3f4f6", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18 }}>🌸</div>}
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 14, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</div>
-                    <div style={{ fontSize: 12, color: "var(--muted)" }}>{p.sku} · {p.category || "—"} · หน้าร้าน {fmtN(p.qtyStore)}</div>
-                  </div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                  <span style={{ fontWeight: 700 }}>{fmtBfull(p.price)}</span>
-                  <span style={{ fontSize: 20, color: "var(--g-600,#1f7f44)" }}>＋</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <ProductSearchPicker query={search} results={matches} onPick={addToCart}/>
       </Card>
 
       {/* ── งาน MTO ที่จัดเสร็จแล้ว พร้อมขาย (Phase 2) ──
