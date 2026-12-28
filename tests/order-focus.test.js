@@ -26,8 +26,10 @@ const HTML = readFileSync(join(ROOT, 'Doomuenjing Dashboard.html'), 'utf8');
 
 // ── ดึงตัวจัดลำดับจริงของ OrderListView มารัน (ไม่ copy สูตรมาไว้ในเทสต์) ──
 function realSort(orders) {
-  const m = VANA.match(/const isPendingOrder = [\s\S]*?\n {2}\}\), \[enriched\]\);/);
-  if (!m) throw new Error('หาตัวจัดลำดับของ OrderListView ไม่เจอ (โครงสร้างเปลี่ยน?)');
+  const pendingRule = VANA.match(/function isPendingOrder\(order\) \{[^}]+\}/);
+  const view = VANA.slice(VANA.indexOf('function OrderListView('));
+  const m = view.match(/const sorted = uM\(\(\) => \[\.\.\.enriched\][\s\S]*?\n {2}\}\), \[enriched\]\);/);
+  if (!m || !pendingRule) throw new Error('หาตัวจัดลำดับของ OrderListView ไม่เจอ (โครงสร้างเปลี่ยน?)');
   // uM = useMemo — ในเทสต์ให้เรียกฟังก์ชันทันที ไม่ต้องมี React
   const fn = new Function('enriched', 'uM', `${m[0]}\n  return sorted;`);
   return fn(orders, (f) => f());
