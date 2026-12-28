@@ -31,7 +31,7 @@ function realSort(orders) {
   const m = view.match(/const sorted = uM\(\(\) => \[\.\.\.enriched\][\s\S]*?\n {2}\}\), \[enriched\]\);/);
   if (!m || !pendingRule) throw new Error('หาตัวจัดลำดับของ OrderListView ไม่เจอ (โครงสร้างเปลี่ยน?)');
   // uM = useMemo — ในเทสต์ให้เรียกฟังก์ชันทันที ไม่ต้องมี React
-  const fn = new Function('enriched', 'uM', `${m[0]}\n  return sorted;`);
+  const fn = new Function('enriched', 'uM', `${pendingRule[0]}\n${m[0]}\n  return sorted;`);
   return fn(orders, (f) => f());
 }
 
