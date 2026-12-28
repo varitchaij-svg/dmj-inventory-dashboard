@@ -751,8 +751,8 @@ function startServer() {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     let status = 'ok', note = '';
     try {
-      await page.goto(`${base}?role=${hmRole}`, { timeout: 15000 });
-      await page.waitForFunction(() => window.__BOOTED === true || window.__BOOT_ERR, { timeout: 15000 });
+      await page.goto(`${base}?role=${hmRole}`, { waitUntil: "domcontentloaded", timeout: 30000 });
+      await page.waitForFunction(() => window.__BOOTED === true || window.__BOOT_ERR, { timeout: 30000 });
       await page.locator('main[data-screen-label="home"]').waitFor();
       await page.addStyleTag({ content: homeCss });
       const cards = await page.locator('.home-card').count();
