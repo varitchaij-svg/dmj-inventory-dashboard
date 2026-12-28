@@ -17121,6 +17121,7 @@ const PERF_TRIGGER_SCHEDULE_ = {
   dailyAttendanceMaintenance: { every: 'ทุกวัน 22:00',    perDay: 1,    setup: 'setupAttendanceMaintenance()' },
   archiveReceivedShipments:{ every: 'ทุกวัน 03:00',       perDay: 1,    setup: 'setupShipmentArchiveTrigger()' },
   backupDailyToSupabase:   { every: 'ทุกวัน 03:00',       perDay: 1,    setup: 'setupSupabaseBackup()' },
+  dmjMaintenanceHourly:   { every: 'ทุก 1 ชม.',           perDay: 24,  setup: 'ติดตั้งจากงานตามเวลาของ DMJ' },
   sendWeeklySummary:       { every: 'จันทร์ 08:00',       perDay: 0.14, setup: 'setupNotiSystem()' },
   sendMonthlySummary:      { every: 'วันที่ 1 08:00',      perDay: 0.03, setup: 'setupNotiSystem()' },
   syncZortImages:          { every: 'จันทร์ 05:00',       perDay: 0.14, setup: 'setupZortImageTrigger()' },
