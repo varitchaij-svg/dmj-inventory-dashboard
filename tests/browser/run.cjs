@@ -161,7 +161,7 @@ async function navigateTo(page, role, tab) {
   const target = page.locator(`.staff-nav button[data-nav-tab="${tab}"]`);
   await click(target);
   if (await onTab()) return true;
-  if (await click(page.locator('.staff-nav button', { hasText: 'เพิ่มเติม' }))) {
+  if (await click(page.locator('.staff-nav button[data-nav-more]'))) {
     await click(target);
   }
   return onTab();

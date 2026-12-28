@@ -1373,7 +1373,7 @@ function App() {
   usE(() => { hasDataRef.current = !!(data && Array.isArray(data.products) && data.products.length); }, [data]);
   const [error, setError] = usS(null);
   const [navLogoOk, setNavLogoOk] = usS(true);
-  const [tab, setTab] = usS(HOME_TAB);
+  const [tab, setTab] = usS(() => ssGet("dmj_role") === "dev" ? "overview" : HOME_TAB);
   const [range, setRange] = usS("year");
   const [source, setSource] = usS(lsGet(LS_SRC_KEY) || "sheet");
   const [syncing, setSyncing] = usS(false);
@@ -2469,7 +2469,7 @@ function App() {
                         {tab.icon}<span>{staffNav ? t(staffLinks.get(tab.id)) : tabText(tab)}</span>
                       </button>
                     ))}
-                    <button type="button" role="tab" aria-expanded={moreOpen} aria-selected={secondaryTabs.some(tab => tab.id === activeTab)}
+                    <button type="button" role="tab" data-nav-more="" aria-expanded={moreOpen} aria-selected={secondaryTabs.some(tab => tab.id === activeTab)}
                             className={`navtab${secondaryTabs.some(tab => tab.id === activeTab) || moreOpen ? " active" : ""}`}
                             onClick={() => setMoreOpen(v => !v)}>
                       <span aria-hidden="true" style={{fontSize:18,lineHeight:1}}>⋯</span>
