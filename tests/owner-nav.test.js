@@ -137,7 +137,12 @@ describe('badge บนหมวด ต้องผูกกับหมวดท
     // (เคยพินไว้ทั้งบรรทัดแล้วแดงตอนมีคนเติม `data &&` ทั้งที่ความหมายไม่เปลี่ยน)
     const pOrders = APP.match(/const pendingOrders\s*=(.*)/)[1];
     expect(pOrders).toMatch(/data\.orders/);
-    expect(pOrders).toMatch(/o\.status === "รอ"/);
+    expect(pOrders).toMatch(/filter\(isPendingOrder\)/);
+    const analytics = readFileSync(join(ROOT, 'views-analytics.jsx'), 'utf8');
+    const matcher = analytics.match(/function isPendingOrder\(order\) \{[^}]+\}/)[0];
+    const isPendingOrder = new Function(`${matcher}; return isPendingOrder;`)();
+    expect([undefined, 'รอ', 'pending', 'ส่งแล้ว', 'สำเร็จ'].map(status => isPendingOrder({ status })))
+      .toEqual([true, true, true, false, false]);
 
     const pRecv = APP.match(/const pendingRecv\s*=(.*)/)[1];
     expect(pRecv).toMatch(/data\.shipments/);
