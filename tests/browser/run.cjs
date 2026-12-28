@@ -736,35 +736,38 @@ function startServer() {
     await page.close();
   }
 
-  // ── (จ) หน้าหลัก: แตะโลโก้ → เมนูทั้งหมดของตำแหน่งนั้น → กดการ์ดแล้วเข้าเมนูจริง ──
-  // "home" ไม่อยู่ใน ROLE_TABS โดยเจตนา (เข้าจากโลโก้ทางเดียว) → ลูปหลักข้างบนไม่แตะเส้นนี้เลย
-  // นับจำนวนการ์ดเทียบกับ ROLE_TABS ตรง ๆ เพราะ "เมนูหายไป 1 อัน" คือความพังที่หน้าจอยัง
-  // ดูปกติทุกประการ — พนักงานแค่หาเมนูนั้นไม่เจอแล้วเลิกใช้ ไม่มีใครรายงานว่าเป็นบั๊ก
-  for (const hmRole of ['owner', 'warehouse', 'frontstore']) {
-    const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+  // หน้าเริ่มต้นบนมือถือมีทางลัดตามตำแหน่ง และยังเข้าเมนูเดิมได้ครบ
+  const homeShortcut = {
+    owner: ["ภาพรวมร้าน", "overview"],
+    warehouse: ["หาตำแหน่งสินค้า", "storage"],
+    frontstore: ["เช็กหน้าร้าน", "frontstore"],
+    saler: ["ใบเสนอราคา", "quotefollowup"],
+    employee: ["ลงเวลา", "attendance"],
+    storedevice: ["ใครเข้างานวันนี้", "atttoday"],
+  };
+  for (const [hmRole, [label, target]] of Object.entries(homeShortcut)) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     let status = 'ok', note = '';
     try {
-      await page.goto(`${base}?role=${hmRole}&tab=stock`, { timeout: 15000 });
+      await page.goto(`${base}?role=${hmRole}`, { timeout: 15000 });
       await page.waitForFunction(() => window.__BOOTED === true || window.__BOOT_ERR, { timeout: 15000 });
-      await page.locator('.brand').first().click({ timeout: 2000 });
-      await page.waitForTimeout(400);
-      if (!(await page.locator('main[data-screen-label="home"]').count())) {
-        status = 'HOME_FAIL'; note = 'กดโลโก้แล้วไม่เข้าหน้าหลัก';
-      } else {
-        const cards = await page.locator('.home-card').count();
-        const expected = ROLE_TABS[hmRole].length;
-        if (cards !== expected) {
-          status = 'MENU_COUNT'; note = `การ์ด ${cards} ใบ (คาด ${expected} ตาม ROLE_TABS)`;
-        } else {
-          await page.locator('.home-card', { hasText: TAB_LABEL.orders }).first().click({ timeout: 2000 });
-          await page.waitForTimeout(500);
-          if (!(await page.locator('main[data-screen-label="orders"]').count())) {
-            status = 'CARD_NAV_FAIL'; note = 'กดการ์ดแล้วไม่เข้าเมนูปลายทาง';
-          } else note = `เมนูครบ ${cards} ใบ + กดการ์ดเข้าเมนูได้`;
-        }
+      await page.locator('main[data-screen-label="home"]').waitFor();
+      const cards = await page.locator('.home-card').count();
+      if (cards !== ROLE_TABS[hmRole].length) {
+        throw new Error(`การ์ด ${cards} ใบ (คาด ${ROLE_TABS[hmRole].length})`);
       }
+      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+        throw new Error('หน้าหลักกว้างเกินหน้าจอมือถือ');
+      }
+      await page.screenshot({ path: path.join(SHOTS, `home__${hmRole}.png`) });
+      await page.locator('.home-shortcuts').getByRole('button', { name: label, exact: true }).click();
+      await page.locator(`main[data-screen-label="${target}"]`).waitFor({ timeout: 3000 });
+      await page.locator('.brand').first().click();
+      await page.locator('main[data-screen-label="home"]').waitFor({ timeout: 3000 });
+      await page.locator('.home-card', { hasText: TAB_LABEL.orders }).first().click();
+      await page.locator('main[data-screen-label="orders"]').waitFor({ timeout: 3000 });
+      note = `เมนูครบ ${cards} ใบ · เปิดทางลัดและเมนูเดิมได้`;
     } catch (e) { status = 'EXCEPTION'; note = String(e.message || e).slice(0, 140); }
-    await page.screenshot({ path: path.join(SHOTS, `home__${hmRole}.png`) }).catch(() => {});
     results.push({ role: 'interact', tab: `หน้าหลัก (${hmRole})`, status, note });
     await page.close();
   }

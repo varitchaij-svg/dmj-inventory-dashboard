@@ -112,8 +112,8 @@ describe('ทางเข้าหน้าหลัก — โลโก้ต�
     expect(APP).toMatch(/activeTab === HOME_TAB\s+&& <ErrorBoundary key="home"><HomeMenuView/);
   });
 
-  it('คำใบ้ "แตะเพื่อดูเมนูทั้งหมด" ต้องไม่ถูกซ่อนบนมือถือ (จอหลักของร้าน)', () => {
-    expect(APP).toMatch(/แตะเพื่อดูเมนูทั้งหมด/);
+  it('คำใบ้ "แตะเพื่อดูงานและเมนูทั้งหมด" ต้องไม่ถูกซ่อนบนมือถือ (จอหลักของร้าน)', () => {
+    expect(APP).toMatch(/แตะเพื่อดูงานและเมนูทั้งหมด/);
     // เดิม @media 720px ซ่อน .brand-sub ทิ้ง — ซ่อนแล้วไม่มีอะไรบอกเลยว่าโลโก้กดได้
     expect(HTML).not.toMatch(/\.brand-sub \{ display: none; \}/);
   });
@@ -161,14 +161,17 @@ describe('ชิปงานค้าง — กดตามเลขแล้�
     const m = view.match(/const quick = \[([\s\S]*?)\]\s*\.filter/);
     if (!m) throw new Error('หารายการชิปใน HomeMenuView ไม่เจอ');
     // eslint-disable-next-line no-new-func
-    return new Function(`return [${m[1]}];`)();
+    return new Function('work', 'tabBadge', 'onCheck', `return [${m[1]}];`)(
+      { checkTab: 'stockcount', checks: 2, showPacking: true, showReceiving: true },
+      (id) => ({ orders: 4, transfers: 3 })[id],
+      () => {},
+    );
   })();
 
-  it('ทุกชิปมีทั้ง "เลขมาจากไหน" (badge) และ "กดแล้วไปไหน" (to)', () => {
-    for (const q of quick) {
-      expect(q.badge, JSON.stringify(q)).toBeTruthy();
-      expect(q.to, JSON.stringify(q)).toBeTruthy();
-    }
+  it('ชิปแสดงจำนวนจากคิวที่ตรงกับปลายทาง', () => {
+    expect(quick.find(q => q.to === 'stockcount')?.count).toBe(2);
+    expect(quick.find(q => q.view === 'pending')?.count).toBe(4);
+    expect(quick.find(q => q.view === 'shipped')?.count).toBe(3);
   });
 
   it('ปลายทางของทุกชิปเป็นแท็บที่มีอยู่จริงใน TABS', () => {
@@ -180,7 +183,7 @@ describe('ชิปงานค้าง — กดตามเลขแล้�
   it('"ของรอรับ" พาไปแท็บรายการสั่งของ ตัวกรอง "ส่งแล้ว" — ไม่ใช่แท็บโอน/ปรับ/ยกมา', () => {
     // เลขนับจาก data.shipments ที่ยังไม่มีใครกดรับ · หน้าที่ทำงานกับของกองนั้นคือ
     // orders + filter "shipped" เท่านั้น · พาไป transfers = กดตามเลขแล้วไม่เจออะไร
-    const q = quick.find((x) => x.badge === 'transfers');
+    const q = quick.find((x) => x.label === 'ของรอรับ');
     expect(q, 'ไม่มีชิป "ของรอรับ" แล้ว').toBeTruthy();
     expect(q.to).toBe('orders');
     expect(q.view).toBe('shipped');
@@ -217,7 +220,7 @@ describe('คำขอ "เปิดแท็บนี้ในมุมมอ�
 
   it('แท็บ orders รับคำขอนี้จริง (ไม่มีตัวรับ = ตั้งคำขอไปแล้วไม่มีใครอ่าน)', () => {
     expect(ANALYTICS).toMatch(/useViewIntent\("orders",/);
-    expect(ANALYTICS).toMatch(/if \(v === "shipped"\) setFilter\("shipped"\)/);
+    expect(ANALYTICS).toMatch(/if \(v === "shipped" \|\| v === "pending"\) setFilter\(v\)/);
   });
 
   it('useViewIntent ถูก export ออกจาก ui.jsx (ไม่งั้น view อื่นเรียกไม่ได้)', () => {

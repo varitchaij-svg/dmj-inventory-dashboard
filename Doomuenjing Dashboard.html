@@ -289,6 +289,16 @@
        เข้าจากการแตะโลโก้ · การ์ด 1 ใบ = 1 เมนู พร้อมคำอธิบายว่าข้างในทำอะไรได้
        grid ใช้ minmax(0,…) เสมอ (บทเรียนข้อ 3: 1fr = minmax(auto,1fr) → ล้นจอ)
        auto-fill + 240px ทำให้มือถือได้ 1 คอลัมน์เต็มความกว้างเอง ไม่ต้องเขียน media query */
+  .home-today { margin-bottom: 16px; padding: 12px; background: var(--paper); border: 1px solid var(--bdr); border-radius: 12px; }
+  .home-today h2, .home-all-title { margin: 0 0 10px; font-size: 16px; }
+  .home-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 8px; }
+  .home-shortcuts button {
+    min-height: 48px; padding: 8px; display: flex; align-items: center; gap: 7px;
+    background: var(--g-50); color: var(--g-800); border: 1px solid var(--g-200);
+    border-radius: 8px; font: inherit; font-weight: 600; text-align: start; cursor: pointer;
+  }
+  .home-today .home-quick { margin-bottom: 0; }
+  .home-today .home-quick-chip { min-height: 44px; }
   .home-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
   .home-quick-chip {
     display: inline-flex; align-items: center; gap: 8px;

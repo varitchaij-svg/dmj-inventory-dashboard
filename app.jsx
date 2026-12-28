@@ -36,7 +36,7 @@ const TABS = [
   { id: "season",        label: "🌸 ช่วงขายดี",              icon: I.flame,     desc: "ช่วงไหนของปีที่ของแต่ละแบบขายดี" },
 ];
 // id ของ "หน้าหลัก" — ตั้งใจ **ไม่ใส่ใน ROLE_TABS** เพราะไม่ใช่แท็บบนแถบเมนู แต่เป็นหน้ารวมเมนู
-// ที่เข้าได้จากการแตะโลโก้เท่านั้น · ใส่ใน ROLE_TABS เมื่อไหร่ = โผล่เป็นปุ่มเกินบนแถบทุก role
+// เป็นหน้าเริ่มต้นและเปิดซ้ำได้จากโลโก้ · ไม่ต้องมีแท็บซ้ำบนแถบเมนู
 // และของ owner จะตกไปกอง "อื่นๆ" (มีเทสต์กันไว้)
 const HOME_TAB = "home";
 
@@ -120,45 +120,68 @@ function tabText(tab) { const { emoji, name } = splitTabLabel(tab.label); return
 //    ยังโหลดไม่เสร็จ (NO_DATA_TABS) เพื่อให้กดเข้า "ลงเวลา" ได้ทันทีเหมือน Phase 7.7
 //    รับ `data` เมื่อไหร่ = อ่าน property ของ null → จอขาวโดยไม่มี error ให้ผู้ใช้เห็น
 //    (ตัวเลขงานค้างรับมาเป็น "ตัวเลขสำเร็จรูป" จาก App ซึ่งกัน null ไว้แล้ว)
-function HomeMenuView({ groups, roleLabel, staffName, tabBadge, onNav }) {
+const HOME_SHORTCUTS = {
+  owner: [["overview", "ภาพรวมร้าน"], ["quotefollowup", "ใบเสนอราคา"], ["stock", "สต๊อกและแจ้งเตือน"], ["attendance", "ลงเวลา"]],
+  frontstore: [["categories", "ค้นหาสินค้า"], ["frontstore", "เช็กหน้าร้าน"], ["orders", "รายการสั่งจากคลัง"], ["attendance", "ลงเวลา"]],
+  warehouse: [["whhome", "งานคลัง"], ["storage", "หาตำแหน่งสินค้า"], ["ordersummary", "ส่งสินค้า"], ["attendance", "ลงเวลา"]],
+  saler: [["categories", "ค้นหาสินค้า"], ["pos", "ขายและออกบิล"], ["quotefollowup", "ใบเสนอราคา"], ["attendance", "ลงเวลา"]],
+  storedevice: [["categories", "ค้นหาสินค้า"], ["pos", "ขายและออกบิล"], ["quotefollowup", "ใบเสนอราคา"], ["atttoday", "ใครเข้างานวันนี้"]],
+  employee: [["attendance", "ลงเวลา"], ["categories", "ค้นหาสินค้า"], ["mtojobs", "งานจัดพิเศษ"]],
+};
+
+function HomeMenuView({ groups, role, roleLabel, staffName, tabBadge, work, assignedJobs, onCheck, onNav }) {
   const allIds = new Set(groups.flatMap(g => g.items.map(t => t.id)));
-  // ชิปงานค้างด้านบน — โชว์เฉพาะเมนูที่ role นี้เปิดได้จริง (กดแล้วต้องไปถึงเสมอ)
-  //
-  // ⚠️ **"เลขมาจากไหน" (`badge`) กับ "กดแล้วไปไหน" (`to`) เป็นคนละอย่าง ห้ามยุบเป็นคีย์เดียว**
-  //    "ของรอรับ" นับจาก data.shipments ที่ยังไม่มีใครกดรับ (สูตรเดียวกับ badge ของแท็บ
-  //    transfers) แต่ **หน้าที่ทำงานกับของกองนั้นจริง ๆ คือแท็บ "รายการสั่งของ" ตัวกรอง
-  //    "🚚 ส่งแล้ว"** — เดิมพาไปแท็บ transfers ซึ่งกดตามเลขไปแล้วไม่เจอสิ่งที่เลขนั้นพูดถึง
-  // ⚠️ เงื่อนไข `allIds.has` ต้องเช็คที่ **ปลายทาง (`to`)** ไม่ใช่ที่มาของเลข —
-  //    เช็คผิดฝั่ง = ชิปโผล่ให้ role ที่กดแล้วไปไม่ถึง (หรือซ่อนจาก role ที่ไปถึงได้จริง
-  //    อย่างหน้าร้าน ซึ่งการรับของคืองานหลักของเขาเลย)
+  const shortcuts = (HOME_SHORTCUTS[role] || HOME_SHORTCUTS.owner).filter(([id]) => allIds.has(id));
   const quick = [
-    { badge: "orders",    to: "orders", emoji: "📋", label: "ออเดอร์ต้องจัด" },
-    { badge: "transfers", to: "orders", view: "shipped", emoji: "🚚", label: "ของรอรับ" },
-  ].filter(q => allIds.has(q.to) && tabBadge(q.badge) > 0);
+    { to: work.checkTab, emoji: "📋", label: "รอเช็กสต๊อก", count: work.checks, action: onCheck },
+    { to: "orders", emoji: "📦", label: "ออเดอร์ต้องจัด", count: work.showPacking ? tabBadge("orders") : 0, view: "pending" },
+    { to: "orders", emoji: "🚚", label: "ของรอรับ", count: work.showReceiving ? tabBadge("transfers") : 0, view: "shipped" },
+  ].filter(q => allIds.has(q.to) && q.count > 0);
 
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-title">🏠 หน้าหลัก</h1>
-          <div className="page-sub">
-            เมนูทั้งหมดของ {roleLabel}{staffName ? ` · ${staffName}` : ""} — แตะการ์ดเพื่อเข้าใช้งาน
-          </div>
+          <h1 className="page-title">วันนี้{staffName ? ` · ${staffName}` : ""}</h1>
+          <div className="page-sub">{roleLabel}</div>
         </div>
       </div>
 
-      {quick.length > 0 && (
-        <div className="home-quick">
-          {quick.map(q => (
-            <button key={q.badge} className="home-quick-chip" onClick={() => onNav(q.to, q.view)}>
-              <span style={{fontSize:18,lineHeight:1}}>{q.emoji}</span>
-              <span>{q.label}</span>
-              <span className="home-quick-n">{tabBadge(q.badge)}</span>
+      <section className="home-today" aria-labelledby="home-shortcuts-title">
+        <h2 id="home-shortcuts-title">ทางลัด</h2>
+        <div className="home-shortcuts">
+          {shortcuts.map(([id, label]) => (
+            <button type="button" key={id} onClick={() => onNav(id)}>
+              <span aria-hidden="true">{splitTabLabel(TABS.find(t => t.id === id).label).emoji}</span>
+              {label}
             </button>
           ))}
         </div>
+      </section>
+
+      {work.hasQueue && (
+        <section className="home-today" aria-labelledby="home-work-title">
+          <h2 id="home-work-title">งานค้าง</h2>
+          {!work.ready ? (
+            <div className="page-sub" role="status">{work.error ? "โหลดงานค้างไม่สำเร็จ" : "กำลังโหลดงานค้าง…"}</div>
+          ) : quick.length === 0 ? (
+            <div className="page-sub">ไม่มีงานค้างในรายการนี้</div>
+          ) : (
+            <div className="home-quick">
+              {quick.map(q => (
+                <button type="button" key={q.label} className="home-quick-chip" onClick={q.action || (() => onNav(q.to, q.view))}>
+                  <span aria-hidden="true">{q.emoji}</span>
+                  <span>{q.label}</span>
+                  <span className="home-quick-n">{q.count}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
+      {assignedJobs}
+      <h2 className="home-all-title">เมนูทั้งหมด</h2>
       {groups.map(g => (
         <section key={g.id} className="home-grp">
           <div className="home-grp-head">
@@ -1343,7 +1366,7 @@ function App() {
   usE(() => { hasDataRef.current = !!(data && Array.isArray(data.products) && data.products.length); }, [data]);
   const [error, setError] = usS(null);
   const [navLogoOk, setNavLogoOk] = usS(true);
-  const [tab, setTab] = usS(() => ssGet("dmj_role") === "owner" ? "categories" : "overview");
+  const [tab, setTab] = usS(HOME_TAB);
   const [range, setRange] = usS("year");
   const [source, setSource] = usS(lsGet(LS_SRC_KEY) || "sheet");
   const [syncing, setSyncing] = usS(false);
@@ -1882,6 +1905,13 @@ function App() {
     });
   }, []);
 
+  const checkTab = role === "warehouse" ? "stockcount" : "frontstore";
+  const openPendingCheck = () => {
+    if (!myPendingChecks.length) return;
+    setActiveCheckRequest(myPendingChecks[0]);
+    handleSetTab(checkTab);
+  };
+
   const handleClearLocal = usC(() => {
     setConfirmAction({ type: "clearLocal" });
   }, []);
@@ -2288,7 +2318,7 @@ function App() {
   // ── ตัวเลขเตือนบนหมวด owner (จาก payload ที่เชื่อถือได้) ──
   // `data` เป็น null ได้บนหน้าไม่พึ่ง payload (ข้อมูลก้อนใหญ่ยังโหลดไม่เสร็จ) —
   // ตัวเลขบนป้ายเตือนยังไม่รู้ ก็แค่ไม่ต้องโชว์ ห้ามอ่าน property ของ null
-  const pendingOrders = ((data && data.orders) || []).filter(o => o.status === "รอ").length;    // ออเดอร์ค้าง (status "รอ")
+  const pendingOrders = ((data && data.orders) || []).filter(isPendingOrder).length;       // ออเดอร์ค้าง
   const pendingRecv   = ((data && data.shipments) || []).filter(s => !s.receivedAt).length;      // ของโอนแล้วรอรับ
 
   // เลขเตือนระดับ "เมนู" — ใช้ทั้งเมนูย่อยของ owner และการ์ดในหน้าหลักของทุก role
@@ -2297,6 +2327,22 @@ function App() {
 
   // เมนูของ role นี้ จัดกลุ่มแล้ว (ใช้ตัวเดียวกับหน้าหลัก — ดู groupTabsFor)
   const navGroups = groupTabsFor(allowedTabIds);
+
+  const showPacking = isAdminRole(role) || role === "warehouse";
+  const showReceiving = isAdminRole(role) || role === "frontstore";
+  const homeWork = {
+    ready: !!data,
+    error: !!error,
+    hasQueue: showPacking || showReceiving,
+    showPacking,
+    showReceiving,
+    checkTab,
+    checks: myPendingChecks.length,
+  };
+
+  const homeAssignedJobs = activeTab === HOME_TAB && data && staff && role !== "storedevice" && allowedTabIds.includes("mtojobs")
+    ? <MyJobsCard data={data} onNav={handleSetTab}/>
+    : null;
 
   // จัดกลุ่ม owner: map tab id → {label, icon} จริง + ดัน tab ที่ไม่เข้ากลุ่มไหนเข้า "อื่นๆ"
   const ownerNav = (() => {
@@ -2353,7 +2399,7 @@ function App() {
             )}
             <div className="brand-text">
               <div className="brand-name">Doomuenjing</div>
-              <div className="brand-sub">🏠 แตะเพื่อดูเมนูทั้งหมด</div>
+              <div className="brand-sub">🏠 แตะเพื่อดูงานและเมนูทั้งหมด</div>
             </div>
           </button>
 
@@ -2621,7 +2667,7 @@ function App() {
       )}
 
       {/* ─── Stock check request banner (fs/wh) ─── */}
-      {(role === "frontstore" || role === "warehouse") && myPendingChecks.length > 0 && (
+      {activeTab !== HOME_TAB && myPendingChecks.length > 0 && (
         <div className="no-print" style={{background:"#fffbeb",borderBottom:"1px solid #fcd34d",
                      padding:"10px 16px",display:"flex",alignItems:"center",gap:10}}>
           <span style={{fontSize:20}}>📋</span>
@@ -2631,10 +2677,7 @@ function App() {
               {myPendingChecks[0].names.slice(0,3).join(", ")}{myPendingChecks[0].names.length > 3 ? "..." : ""}
             </div>
           </div>
-          <button onClick={function() {
-            setActiveCheckRequest(myPendingChecks[0]);
-            handleSetTab(role === "frontstore" ? "frontstore" : "stockcount");
-          }}
+          <button onClick={openPendingCheck}
             style={{background:"#f59e0b",color:"#fff",border:"none",borderRadius:8,
                     padding:"8px 12px",fontWeight:600,fontSize:13,cursor:"pointer"}}>
             ดูรายการ
@@ -2688,6 +2731,10 @@ function App() {
         {!data && !NO_DATA_TABS.includes(activeTab) ? dataPane : (<>
         {activeTab === HOME_TAB       && <ErrorBoundary key="home"><HomeMenuView
                                             groups={navGroups}
+                                            role={role}
+                                            work={homeWork}
+                                            assignedJobs={homeAssignedJobs}
+                                            onCheck={openPendingCheck}
                                             roleLabel={ROLE_LABELS[role] || role}
                                             staffName={staff ? staff.name : ""}
                                             tabBadge={tabBadge}

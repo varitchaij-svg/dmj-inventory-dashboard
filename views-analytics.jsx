@@ -5446,6 +5446,10 @@ function OrderGroupHead({ carry, n }) {
   );
 }
 
+function isPendingOrder(order) {
+  return !order.status || order.status === "รอ" || order.status === "pending";
+}
+
 function OrderListView({ data, role }) {
   const orders = data.orders || [];
   const [filter, setFilter] = uS("all");
@@ -5485,7 +5489,6 @@ function OrderListView({ data, role }) {
   // ลำดับบนจอ — ที่เดียวที่ตัดสินว่าอะไรอยู่บน (หัวข้อคั่นกลุ่มด้านล่างอ่านจากลำดับนี้ ไม่จัดเรียงเอง)
   // ① ของหิ้วขึ้นก่อนเสมอ — ลูกค้ายืนรออยู่หน้าร้าน ต่างจากของขึ้นรถที่รอรอบส่งทีหลังได้
   // ② ในแต่ละกลุ่ม ที่ยังไม่จัดขึ้นก่อนที่จัดเสร็จแล้ว
-  const isPendingOrder = o => !o.status || o.status === "รอ" || o.status === "pending";
   const sorted = uM(() => [...enriched].sort((a,b) => {
     const aC = a.carryMode === "carry", bC = b.carryMode === "carry";
     if (aC !== bC) return aC ? -1 : 1;
@@ -5528,7 +5531,9 @@ function OrderListView({ data, role }) {
   // ชิป "🚚 ของรอรับ" บนหน้าหลัก → เปิดแท็บนี้แล้วตั้งตัวกรองเป็น "ส่งแล้ว" ให้เลย
   // (เลขบนชิปนับของที่ส่งแล้วยังไม่มีใครกดรับ ซึ่งเห็นได้ที่ตัวกรองนี้ตัวเดียว)
   // ⚠️ ต้องอยู่เหนือ early-return ด้านล่าง — hook ห้ามอยู่หลังทางออกของ component
-  useViewIntent("orders", (v) => { if (v === "shipped") setFilter("shipped"); });
+  useViewIntent("orders", (v) => {
+    if (v === "shipped" || v === "pending") setFilter(v);
+  });
 
   // orders ว่าง แต่มี shipments → ดึง tab "ส่งแล้ว" มาไว้หน้าแรก ให้ saler/FS ยืนยันรับได้
   if (!orders.length && !hasShipments) return (
