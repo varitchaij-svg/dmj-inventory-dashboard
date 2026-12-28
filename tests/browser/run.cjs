@@ -745,6 +745,8 @@ function startServer() {
     employee: ["ลงเวลา", "attendance"],
     storedevice: ["ใครเข้างานวันนี้", "atttoday"],
   };
+  const homeCss = [...fs.readFileSync(path.join(ROOT, 'Doomuenjing Dashboard.html'), 'utf8')
+    .matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('\n');
   for (const [hmRole, [label, target]] of Object.entries(homeShortcut)) {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     let status = 'ok', note = '';
@@ -752,6 +754,7 @@ function startServer() {
       await page.goto(`${base}?role=${hmRole}`, { timeout: 15000 });
       await page.waitForFunction(() => window.__BOOTED === true || window.__BOOT_ERR, { timeout: 15000 });
       await page.locator('main[data-screen-label="home"]').waitFor();
+      await page.addStyleTag({ content: homeCss });
       const cards = await page.locator('.home-card').count();
       if (cards !== ROLE_TABS[hmRole].length) {
         throw new Error(`การ์ด ${cards} ใบ (คาด ${ROLE_TABS[hmRole].length})`);
