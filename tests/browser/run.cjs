@@ -159,12 +159,12 @@ async function navigateTo(page, role, tab) {
   }
 
   const target = page.locator(`.staff-nav button[data-nav-tab="${tab}"]`);
-  await click(target);
-  if (await onTab()) return true;
-  if (await click(page.locator('.staff-nav button[data-nav-more]'))) {
-    await click(target);
+  if (!(await target.count())) {
+    await page.locator('.staff-nav button[data-nav-more]').click({ timeout: 5000 });
   }
-  return onTab();
+  await target.click({ timeout: 5000 });
+  await page.locator(`main[data-screen-label="${tab}"]`).waitFor({ timeout: 5000 });
+  return true;
 }
 async function hasText(page, tokens, label) {
   const body = await page.evaluate(() => document.body.innerText);
