@@ -2467,8 +2467,8 @@ const ATT_PHOTO_KEEP_DAYS_DEFAULT = 90;   // ปรับได้ที่ Scri
 const ATT_PHOTO_PURGE_MAX = 200;          // ต่อรอบ — กันรันเกิน 6 นาทีตอนล้างของเก่าครั้งแรก
 const ATT_SESSION_KEEP_DAYS = 7;          // เก็บเซสชันหมดอายุไว้อีก 7 วันเผื่อไล่ดูย้อนหลัง
 
-function dailyAttendanceMaintenance() {
-  try { dmjBackupOnce_(); } catch (err) { Logger.log('Drive backup: ' + err); }
+function dailyAttendanceMaintenance(event) {
+  dmjStartMaintenance_(event);
   const ss = SpreadsheetApp.openById(SHEET_ID);
   const out = [];
   // แต่ละงานพังแยกกันได้ — ห้ามให้งานเดียวล้มแล้วอีก 2 งานไม่ได้รัน
@@ -8987,8 +8987,8 @@ function fsOosAlertMax_() {
   return Math.min(n, FS_REORDER_MAX);
 }
 
-function syncZortBoth() {
-  try { dmjBackupOnce_(); } catch (err) { Logger.log('Drive backup: ' + err); }
+function syncZortBoth(event) {
+  dmjStartMaintenance_(event);
   // PERF: fetch แต่ละ warehouse ครั้งเดียว แล้วส่ง cached products ให้ sub-functions
   // เพื่อลดจำนวน ZORT API calls จาก 4+ ครั้ง → 2 ครั้ง (WH_SAI5 + WH_FRONTSTORE)
   Logger.log("syncZortBoth: fetching products from ZORT (WH_SAI5)...");
@@ -17862,9 +17862,10 @@ function dmjBackupOnce_() {
       file.setName(name + ' (verify ' + Date.now() + ')');
       throw new Error('Sheet copy mismatch');
     }
-    props.setProperties({DMJ_COPY_OK: day, DMJ_COPY_ID: file.getId(), DMJ_COPY_ERROR: ''});
-    const cells = dmjCellCount_(original);
-    if (cells >= 7000000) pushInappNoti_({audience:'role:owner,dev', title:'พื้นที่ Google Sheets ใช้ไป ' + Math.round(cells/100000) + '%', tab:'connect', dedupKey:'capacity-' + day});
+    props.setProperties({
+      DMJ_COPY_OK: day, DMJ_COPY_ID: file.getId(), DMJ_COPY_ERROR: '',
+      DMJ_COPY_AT: new Date().toISOString()
+    });
   } catch (err) {
     Logger.log('DMJ copy: ' + err);
     props.setProperty('DMJ_COPY_ERROR', day);
@@ -17872,6 +17873,73 @@ function dmjBackupOnce_() {
   } finally {
     props.deleteProperty('DMJ_COPY_UNTIL');
   }
+}
+
+// Bootstrap from an existing clock trigger under its owner. Manual ZORT sync
+// never installs a trigger. If installation fails, keep the existing backup path.
+function dmjStartMaintenance_(event) {
+  if (!event || !event.triggerUid) return;
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const weekMs = 7 * 86400000;
+    const checked = Number(props.getProperty('DMJ_MONITOR_TRIGGER_CHECK'));
+    if (Date.now() - checked < weekMs) return;
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(100)) return;
+    try {
+      if (Date.now() - Number(props.getProperty('DMJ_MONITOR_TRIGGER_CHECK')) < weekMs) return;
+      const exists = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'dmjMaintenanceHourly');
+      if (!exists) ScriptApp.newTrigger('dmjMaintenanceHourly').timeBased().everyHours(1).create();
+      props.setProperty('DMJ_MONITOR_TRIGGER_CHECK', String(Date.now()));
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    Logger.log('DMJ monitor trigger: ' + err);
+    try { dmjBackupOnce_(); } catch (backupErr) { Logger.log('Drive backup: ' + backupErr); }
+  }
+}
+
+function dmjQueueHealth_(ss, now) {
+  const sh = ss.getSheetByName(SHEET_NOTI_QUEUE);
+  const end = sh ? sh.getLastRow() : 0;
+  if (end < 2) return {failed:0, pending:0, pendingOld:0};
+  const rows = sh.getRange(2, NOTI_COL.CREATED, end - 1, NOTI_COL.STATUS - NOTI_COL.CREATED + 1).getValues();
+  const counts = {failed:0, pending:0, pendingOld:0};
+  for (const row of rows) {
+    const status = row[NOTI_COL.STATUS - NOTI_COL.CREATED];
+    if (status === 'failed') counts.failed++;
+    if (status !== 'pending') continue;
+    counts.pending++;
+    const created = row[0] ? new Date(row[0]).getTime() : NaN;
+    if (Number.isFinite(created) && now - created >= 26 * 3600000) counts.pendingOld++;
+  }
+  return counts;
+}
+
+function dmjBackupOverdue_(day, lastAt, lastDay, now) {
+  if (lastAt && Number.isFinite(Date.parse(lastAt))) return now - Date.parse(lastAt) >= 26 * 3600000;
+  const start = Date.parse((lastDay || day) + 'T00:00:00+07:00');
+  return lastDay ? now - start >= 50 * 3600000 : now - start >= 12 * 3600000;
+}
+
+function dmjMaintenanceHourly() {
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty('DMJ_MONITOR_STARTED', new Date().toISOString());
+  try { dmjBackupOnce_(); } catch (err) { Logger.log('Drive backup: ' + err); }
+  const now = Date.now();
+  const day = Utilities.formatDate(new Date(now), 'Asia/Bangkok', 'yyyy-MM-dd');
+  const ss = SpreadsheetApp.openById(SHEET_ID);
+  const queue = dmjQueueHealth_(ss, now);
+  const cells = dmjCellCount_(ss);
+  const overdue = dmjBackupOverdue_(day, props.getProperty('DMJ_COPY_AT'), props.getProperty('DMJ_COPY_OK'), now);
+  function alert(key, title) {
+    pushInappNoti_({audience:'role:owner,dev', title:title, tab:'connect', dedupKey:key + '-' + day});
+  }
+  if (overdue) alert('backup-overdue', 'สำเนา Google Sheets เกินกำหนด ระบบจะลองใหม่ในรอบถัดไป');
+  if (queue.pendingOld) alert('line-pending', 'LINE รอส่งเกิน 26 ชม. ' + queue.pendingOld + ' รายการ');
+  if (cells >= 7000000) alert('capacity', 'พื้นที่ Google Sheets ใช้ไป ' + Math.round(cells / 100000) + '%');
+  props.setProperty('DMJ_MONITOR_OK', new Date().toISOString());
 }
 
 function dmjHealth_(token) {
@@ -17890,9 +17958,11 @@ function dmjHealth_(token) {
     ok:true, cells:dmjCellCount_(ss), products:stock.length,
     negative:stock.filter(item => item.qtyStore < 0 || item.qtyWH < 0).length,
     zort:countStatus(SHEET_ZORT_FAILED, 4, 'รอตรวจ'),
-    failed:countStatus(SHEET_NOTI_QUEUE, 9, 'failed'),
-    pending:countStatus(SHEET_NOTI_QUEUE, 9, 'pending'),
+    ...dmjQueueHealth_(ss, Date.now()),
+    monitorAt:props.getProperty('DMJ_MONITOR_OK'),
+    monitorStarted:props.getProperty('DMJ_MONITOR_STARTED'),
     drive:props.getProperty('DMJ_COPY_OK'), copyError:props.getProperty('DMJ_COPY_ERROR'),
+    driveAt:props.getProperty('DMJ_COPY_AT'), backupId:props.getProperty('DMJ_COPY_ID'),
     supabase:props.getProperty('DMJ_SUPABASE_OK')
   };
 }

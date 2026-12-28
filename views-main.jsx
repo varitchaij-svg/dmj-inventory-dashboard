@@ -8149,6 +8149,7 @@ function DmjHealth({ sheetUrl }) {
       setBusy(false);
     }
   }
+  const dateTime = value => value ? new Date(value).toLocaleString("th-TH", {timeZone:"Asia/Bangkok"}) : "";
   return <section className="card" style={{padding:16,marginBottom:16}}>
     <button className="btn" onClick={check} disabled={busy}>{busy ? "กำลังตรวจ…" : "ตรวจสุขภาพระบบ"}</button>
     {error && <p role="alert">ตรวจข้อมูลไม่ได้ กรุณาตรวจการเชื่อมต่อและสิทธิ์เจ้าของร้าน</p>}
@@ -8158,7 +8159,13 @@ function DmjHealth({ sheetUrl }) {
       <div>สินค้า {report.products} SKU · ติดลบ {report.negative} SKU</div>
       <div>ZORT รอตรวจ {report.zort ?? "—"} รายการ</div>
       <div>LINE รอส่ง {report.pending ?? "—"} · ประวัติส่งล้มเหลว {report.failed ?? "—"}</div>
-      <div>สำเนา Drive ล่าสุดจากระบบ {report.drive || "รอผลรอบแรก"}</div>
+      {report.pendingOld > 0 && <strong>LINE รอส่งเกิน 26 ชม. {report.pendingOld} รายการ</strong>}
+      <div>ตรวจอัตโนมัติสำเร็จล่าสุด {dateTime(report.monitorAt) || "รอผลรอบแรก"}</div>
+      {report.monitorStarted && Date.now() - Date.parse(report.monitorAt || 0) > 3 * 3600000 &&
+        <strong>ระบบตรวจอัตโนมัติยังไม่มีผลสำเร็จใน 3 ชั่วโมงล่าสุด</strong>}
+      <div>สำเนา Drive ล่าสุด {dateTime(report.driveAt) || report.drive || "รอผลรอบแรก"}
+        {report.backupId && <>{' · '}<a href={`https://docs.google.com/spreadsheets/d/${encodeURIComponent(report.backupId)}/edit`} target="_blank" rel="noopener noreferrer">เปิดสำเนา</a></>}
+      </div>
       {report.copyError && <strong>ตรวจสำเนาไม่สำเร็จ {report.copyError}</strong>}
       <div>Supabase สำเร็จล่าสุด {report.supabase || "ยังไม่มีผลยืนยัน"}</div>
     </div>}

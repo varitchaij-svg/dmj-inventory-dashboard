@@ -203,7 +203,7 @@ describe('การเชื่อมต่อ (meta)', () => {
   });
 
   it('ล้างของเก่าพ่วงกับ dailyAttendanceMaintenance (ไม่ต้องตั้ง trigger ใหม่)', () => {
-    const fn = GS.match(/function dailyAttendanceMaintenance\(\)[\s\S]*?\n}/)[0];
+    const fn = GS.match(/function dailyAttendanceMaintenance\(event\)[\s\S]*?\n}/)[0];
     expect(fn).toContain('purgeInappNoti_');
   });
 
