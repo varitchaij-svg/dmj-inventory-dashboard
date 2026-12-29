@@ -158,14 +158,13 @@ async function navigateTo(page, role, tab) {
     return false;
   }
 
-  // role ทั่วไป: ทุกแท็บอยู่บนแถบเลื่อนแนวนอนเดียว ไม่มี "เพิ่มเติม"
-  await click(page.locator('.navtabs button', { hasText: label }));
-  if (await onTab()) return true;
-  // เผื่อกรณีที่ role นั้นถูกปรับให้มี "เพิ่มเติม" ในอนาคต
-  if (await click(page.locator('.navtabs button', { hasText: 'เพิ่มเติม' }))) {
-    await click(page.locator('button', { hasText: label }));
+  const target = page.locator(`.staff-nav button[data-nav-tab="${tab}"]`);
+  if (!(await target.count())) {
+    await page.locator('.staff-nav button[data-nav-more]').click({ timeout: 5000 });
   }
-  return onTab();
+  await target.click({ timeout: 5000 });
+  await page.locator(`main[data-screen-label="${tab}"]`).waitFor({ timeout: 5000 });
+  return true;
 }
 async function hasText(page, tokens, label) {
   const body = await page.evaluate(() => document.body.innerText);
@@ -736,36 +735,80 @@ function startServer() {
     await page.close();
   }
 
-  // ── (จ) หน้าหลัก: แตะโลโก้ → เมนูทั้งหมดของตำแหน่งนั้น → กดการ์ดแล้วเข้าเมนูจริง ──
-  // "home" ไม่อยู่ใน ROLE_TABS โดยเจตนา (เข้าจากโลโก้ทางเดียว) → ลูปหลักข้างบนไม่แตะเส้นนี้เลย
-  // นับจำนวนการ์ดเทียบกับ ROLE_TABS ตรง ๆ เพราะ "เมนูหายไป 1 อัน" คือความพังที่หน้าจอยัง
-  // ดูปกติทุกประการ — พนักงานแค่หาเมนูนั้นไม่เจอแล้วเลิกใช้ ไม่มีใครรายงานว่าเป็นบั๊ก
-  for (const hmRole of ['owner', 'warehouse', 'frontstore']) {
-    const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+  // หน้าเริ่มต้นบนมือถือมีทางลัดตามตำแหน่ง และยังเข้าเมนูเดิมได้ครบ
+  const homeShortcut = {
+    owner: ["ภาพรวมร้าน", "overview"],
+    warehouse: ["หาตำแหน่งสินค้า", "storage"],
+    frontstore: ["เช็กหน้าร้าน", "frontstore"],
+    saler: ["ใบเสนอราคา", "quotefollowup"],
+    employee: ["ลงเวลา", "attendance"],
+    storedevice: ["ใครเข้างานวันนี้", "atttoday"],
+  };
+  const homeCss = [...fs.readFileSync(path.join(ROOT, 'Doomuenjing Dashboard.html'), 'utf8')
+    .matchAll(/<style>([\s\S]*?)<\/style>/g)].map(match => match[1]).join('\n');
+  for (const [hmRole, [label, target]] of Object.entries(homeShortcut)) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     let status = 'ok', note = '';
     try {
-      await page.goto(`${base}?role=${hmRole}&tab=stock`, { timeout: 15000 });
-      await page.waitForFunction(() => window.__BOOTED === true || window.__BOOT_ERR, { timeout: 15000 });
-      await page.locator('.brand').first().click({ timeout: 2000 });
-      await page.waitForTimeout(400);
-      if (!(await page.locator('main[data-screen-label="home"]').count())) {
-        status = 'HOME_FAIL'; note = 'กดโลโก้แล้วไม่เข้าหน้าหลัก';
-      } else {
-        const cards = await page.locator('.home-card').count();
-        const expected = ROLE_TABS[hmRole].length;
-        if (cards !== expected) {
-          status = 'MENU_COUNT'; note = `การ์ด ${cards} ใบ (คาด ${expected} ตาม ROLE_TABS)`;
-        } else {
-          await page.locator('.home-card', { hasText: TAB_LABEL.orders }).first().click({ timeout: 2000 });
-          await page.waitForTimeout(500);
-          if (!(await page.locator('main[data-screen-label="orders"]').count())) {
-            status = 'CARD_NAV_FAIL'; note = 'กดการ์ดแล้วไม่เข้าเมนูปลายทาง';
-          } else note = `เมนูครบ ${cards} ใบ + กดการ์ดเข้าเมนูได้`;
-        }
+      await page.goto(`${base}?role=${hmRole}`, { waitUntil: "domcontentloaded", timeout: 30000 });
+      await page.waitForFunction(() => window.__BOOTED === true || window.__BOOT_ERR, { timeout: 30000 });
+      await page.locator('main[data-screen-label="home"]').waitFor();
+      await page.addStyleTag({ content: homeCss });
+      const cards = await page.locator('.home-card').count();
+      if (cards !== ROLE_TABS[hmRole].length) {
+        throw new Error(`การ์ด ${cards} ใบ (คาด ${ROLE_TABS[hmRole].length})`);
       }
+      if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+        throw new Error('หน้าหลักกว้างเกินหน้าจอมือถือ');
+      }
+      if (hmRole !== "owner") {
+        const staffNav = page.locator(".staff-nav");
+        const visibleBar = await staffNav.boundingBox();
+        if (!visibleBar || visibleBar.y + visibleBar.height < 842) throw new Error("เมนูมือถือไม่อยู่ด้านล่าง");
+        await staffNav.getByRole("tab", { name: "เพิ่มเติม" }).click();
+        const entries = await staffNav.locator('button[data-nav-tab]:visible').evaluateAll(buttons => buttons.map(button => button.dataset.navTab));
+        if (entries.length !== cards + 1 || new Set(entries).size !== entries.length) throw new Error("เมนูงานตามตำแหน่งไม่ครบหรือซ้ำ");
+        await staffNav.getByRole("button", { name: "ปิด", exact: true }).click();
+      }
+      await page.screenshot({ path: path.join(SHOTS, `home__${hmRole}.png`) });
+      await page.locator('.home-shortcuts').getByRole('button', { name: label, exact: true }).click();
+      await page.locator(`main[data-screen-label="${target}"]`).waitFor({ timeout: 3000 });
+      await page.locator('.brand').first().click();
+      await page.locator('main[data-screen-label="home"]').waitFor({ timeout: 3000 });
+      await page.locator('.home-card', { hasText: TAB_LABEL.orders }).first().click();
+      await page.locator('main[data-screen-label="orders"]').waitFor({ timeout: 3000 });
+      note = `เมนูครบ ${cards} ใบ · เปิดทางลัดและเมนูเดิมได้`;
     } catch (e) { status = 'EXCEPTION'; note = String(e.message || e).slice(0, 140); }
-    await page.screenshot({ path: path.join(SHOTS, `home__${hmRole}.png`) }).catch(() => {});
     results.push({ role: 'interact', tab: `หน้าหลัก (${hmRole})`, status, note });
+    await page.close();
+  }
+
+  // คำสะกดที่คลาดแบบเดียวกันต้องค้นเจอในสี่หน้างาน
+  for (const [role, tab, placeholder] of [
+    ["warehouse", "categories", /ค้นหาสินค้าทั้งหมด/],
+    ["warehouse", "storage", /ค้นหาสินค้า \/ สแกนบาร์โค้ด/],
+    ["saler", "pos", /พิมพ์ชื่อ\/รหัส/],
+    ["saler", "quotefollowup", /ค้นหาชื่อสินค้า\/รหัส/],
+  ]) {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    let status = 'ok', note = '';
+    try {
+      await page.goto(`${base}?role=${role}`, { waitUntil: "domcontentloaded", timeout: 30000 });
+      await page.waitForFunction(() => window.__BOOTED === true, { timeout: 30000 });
+      await page.addStyleTag({ content: homeCss });
+      if (!await navigateTo(page, role, tab)) throw new Error('เปิดหน้างานไม่ได้');
+      if (tab === "quotefollowup") await page.getByRole("button", { name: /สร้างใบเสนอราคาใหม่/ }).click();
+      const input = page.getByPlaceholder(placeholder).first();
+      await input.fill("ทรงสูง แจกันแกว");
+      if (tab === "pos" || tab === "quotefollowup") {
+        await page.getByRole("button", { name: /แจกันแก้วใส ทรงสูง.*VAS001/ }).click();
+        if (await input.inputValue() !== "") throw new Error('กดผลค้นหาแล้วไม่เพิ่มสินค้า');
+      } else {
+        await page.locator("main").getByText("แจกันแก้วใส ทรงสูง", { exact: true }).first().waitFor({ timeout: 5000 });
+      }
+      note = "พบ VAS001 จากคำสลับลำดับและสะกดคลาด";
+    } catch (error) { status = 'EXCEPTION'; note = String(error.message || error).slice(0, 180); }
+    results.push({ role: 'interact', tab: `ค้นหาสินค้า (${tab})`, status, note });
     await page.close();
   }
 

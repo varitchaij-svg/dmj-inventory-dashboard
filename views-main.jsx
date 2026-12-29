@@ -3760,7 +3760,10 @@ function CategoryView({ data, role, onNav }) {
     });
   }, [products]);
   const [active, setActive] = uS(""); // "" = ทั้งหมด (default)
-  const [globalSearch, setGlobalSearch] = uS("");
+  const [globalSearch, setGlobalSearch] = useProductSearchQuery("catalog");
+  const [availableOnly, setAvailableOnly] = uS(false);
+  const [minSearchPrice, setMinSearchPrice] = uS("");
+  const [maxSearchPrice, setMaxSearchPrice] = uS("");
   const [reorderFilter, setReorderFilter] = uS(false); // 🛒 ควรสั่ง (หน้าร้าน ≤12 && คลังมีของ)
   // ⭐ "ของฉัน" — เป็น filter เสริมเหมือน reorderFilter ไม่ใช่ "หมวด" เพื่อไม่ต้องไปแตะ
   // logic ป้ายชื่อหมวด/สถิติ/ตัวกรองสี-ร้าน-ของใหม่ ที่อ่านค่า active อยู่หลายสิบจุด
@@ -3967,14 +3970,12 @@ function CategoryView({ data, role, onNav }) {
   }, []);
 
   const filtered = uM(() => {
-    const gq = globalSearch.trim().toLowerCase();
-    const tokens = gq ? gq.split(/\s+/) : [];
+    const gq = globalSearch.trim();
     const applyCommon = (arr) => {
       let f = arr;
-      if (tokens.length) f = f.filter(p => {
-        const hay = ((p.sku||"") + " " + (p.name||"")).toLowerCase();
-        return tokens.every(t => hay.includes(t));
-      });
+      if (gq && availableOnly) f = f.filter(p => Number(p.qtyStore) > 0 || Number(p.qtyWH) > 0);
+      if (gq && role === "owner" && minSearchPrice !== "") f = f.filter(p => p.price !== "" && p.price != null && Number(p.price) >= Number(minSearchPrice));
+      if (gq && role === "owner" && maxSearchPrice !== "") f = f.filter(p => p.price !== "" && p.price != null && Number(p.price) <= Number(maxSearchPrice));
       if (reorderFilter) f = f.filter(needsReorder);
       // ⭐ ของฉัน — อยู่ใน applyCommon จึงมีผลทุกโหมด (ค้นหาทั้งระบบ/เลือกร้าน/เลือกหมวด)
       // หมวดที่ใช้ร่วมกัน (อุปกรณ์สำนักงาน/ของตกแต่ง) ผ่านเสมอ — ดูเหตุผลที่ SHARED_CATS
@@ -3984,10 +3985,11 @@ function CategoryView({ data, role, onNav }) {
     const purchaseSort = (a, b) => (a.qtyStore||0) - (b.qtyStore||0);
     const finalSort = purchasePlanMode ? purchaseSort : sortFn;
     // ── Global vendor mode ──────────────────────────────────────────
+    const finish = list => rankProductSearch([...list].sort(finalSort), gq);
     if (globalVendor) {
       let f = products.filter(p => p.cat && p.cat !== "ไม่มีรหัสสินค้า" && p.vendor === globalVendor);
       f = applyCommon(f);
-      return [...f].sort(finalSort);
+      return finish(f);
     }
     if (gq && !active) {
       // Global: search across all categories (no category selected)
@@ -3998,7 +4000,7 @@ function CategoryView({ data, role, onNav }) {
       if (supplierFilter) f = f.filter(p => (p.vendor || p.lastSupplier) === supplierFilter);
       if (deadFilter)     f = f.filter(p => p.deadMonths === null || p.deadMonths >= deadFilter);
       if (newStockFilter) f = f.filter(p => isNew45(p.lastStockInDate));
-      return [...f].sort(finalSort);
+      return finish(f);
     }
     // Normal: filter by active category ("" = ทั้งหมด)
     let f = active === ""
@@ -4009,11 +4011,11 @@ function CategoryView({ data, role, onNav }) {
     if (supplierFilter) f = f.filter(p => (p.vendor || p.lastSupplier) === supplierFilter);
     if (deadFilter)     f = f.filter(p => p.deadMonths === null || p.deadMonths >= deadFilter);
     if (newStockFilter) f = f.filter(p => isNew45(p.lastStockInDate));
-    return [...f].sort(finalSort);
-  }, [products, active, globalSearch, globalVendor, colorFilter, supplierFilter, deadFilter, newStockFilter, reorderFilter, needsReorder, sortFn, purchasePlanMode, mineOnly, mySkus]);
+    return finish(f);
+  }, [products, active, globalSearch, availableOnly, minSearchPrice, maxSearchPrice, globalVendor, colorFilter, supplierFilter, deadFilter, newStockFilter, reorderFilter, needsReorder, sortFn, purchasePlanMode, mineOnly, mySkus, role]);
 
   // reset page เมื่อ filter/category/search เปลี่ยน
-  uE(() => { setPage(1); }, [active, globalSearch, globalVendor, colorFilter, supplierFilter, deadFilter, newStockFilter, reorderFilter, sortBy, purchasePlanMode, mineOnly]);
+  uE(() => { setPage(1); }, [active, globalSearch, availableOnly, minSearchPrice, maxSearchPrice, globalVendor, colorFilter, supplierFilter, deadFilter, newStockFilter, reorderFilter, sortBy, purchasePlanMode, mineOnly]);
 
   // เปิดโหมด ⭐ ของฉัน ขณะที่ค้างอยู่ในหมวดที่ไม่ใช่ของเรา → เด้งกลับ "ทั้งหมด"
   // ไม่ทำ = ค้างอยู่ในหมวดที่หายไปจากเมนูแล้ว เห็นรายการว่างเปล่าโดยกดเปลี่ยนหมวดกลับไม่ได้
@@ -4140,15 +4142,7 @@ function CategoryView({ data, role, onNav }) {
 
   // base สำหรับชิปตัวกรอง สี/ร้าน — เคารพหมวด + คำค้นหา (แต่ไม่รวม color/supplier เอง กัน loop)
   // → ค้นหาแล้ว ชิปร้าน/สีจะเหลือเฉพาะที่เกี่ยวกับผลค้นหา ไม่ใช่ทั้งคลัง
-  const refineBase = uM(() => {
-    const gq = globalSearch.trim().toLowerCase();
-    const tokens = gq ? gq.split(/\s+/) : [];
-    if (!tokens.length) return categoryBase;
-    return categoryBase.filter(p => {
-      const hay = ((p.sku||"") + " " + (p.name||"")).toLowerCase();
-      return tokens.every(t => hay.includes(t));
-    });
-  }, [categoryBase, globalSearch]);
+  const refineBase = uM(() => rankProductSearch(categoryBase, globalSearch), [categoryBase, globalSearch]);
 
   const catStats = uM(() => {
     const f = categoryBase;
@@ -4446,6 +4440,18 @@ function CategoryView({ data, role, onNav }) {
         <ScanButton size={44} onScan={sku => setGlobalSearch(sku)}
           style={{borderRadius:12,border:"1.5px solid var(--bdr)",background:"#fafcf7"}}/>
         </div>
+        {isGlobalSearch && (
+          <details style={{marginTop: 8}}>
+            <summary>{t("ตัวกรองการค้นหา")}</summary>
+            <div className="product-search-filters">
+              <label><input type="checkbox" checked={availableOnly} onChange={event => setAvailableOnly(event.target.checked)}/> มีของในร้านหรือคลัง</label>
+              {role === "owner" && <>
+                <label>ราคาต่ำสุด <input type="number" min="0" value={minSearchPrice} onChange={event => setMinSearchPrice(event.target.value)}/></label>
+                <label>ราคาสูงสุด <input type="number" min="0" value={maxSearchPrice} onChange={event => setMaxSearchPrice(event.target.value)}/></label>
+              </>}
+            </div>
+          </details>
+        )}
         {isGlobalSearch && (
           <div style={{
             marginTop:6, fontSize:12.5, color:"var(--g-700)", fontWeight:600,
@@ -8390,7 +8396,9 @@ function StorageView({ data }) {
   }, [products]);
 
   const [side, setSide] = uS('A');
-  const [search, setSearch] = uS('');
+  const [search, setSearch] = useProductSearchQuery("storage");
+  const [searchLimit, setSearchLimit] = uS(12);
+  uE(() => { setSearchLimit(12); }, [search]);
   const [selectedLock, setSelectedLock] = uS(null);
 
   // Quick-assign mode state
@@ -8447,21 +8455,6 @@ function StorageView({ data }) {
   const mismatchCount = Object.values(lockData).filter(d => d.mismatch).length;
 
   const searchSku = search.trim().toUpperCase();
-  // multi-token AND-match กับ hay = SKU+ชื่อ (เหมือนหน้า "สินค้า & สั่ง" — พิมพ์ "ฟาแลน 148" หาเจอ)
-  const searchTokens = uM(() => searchSku ? searchSku.split(/\s+/).filter(Boolean) : [], [searchSku]);
-  const searchMatches = uM(() => {
-    if (!searchTokens.length) return new Set();
-    const matches = new Set();
-    Object.entries(lockData).forEach(([key, d]) => {
-      if (d.skus.some(s => {
-        const p = productMap[s];
-        const hay = (s + ' ' + ((p && p.name) || '')).toUpperCase();
-        return searchTokens.every(t => hay.includes(t));
-      })) matches.add(key);
-    });
-    return matches;
-  }, [searchTokens, lockData, productMap]);
-
   // sku → [lockKey, ...] reverse map
   const skuToLocks = uM(() => {
     const m = {};
@@ -8474,18 +8467,16 @@ function StorageView({ data }) {
     return m;
   }, [lockData]);
 
-  // Enhanced search results (product cards with lock positions)
   const searchResults = uM(() => {
-    if (!searchTokens.length) return [];
-    const results = [];
-    products.forEach(p => {
-      const hay = (p.sku + ' ' + (p.name||'')).toUpperCase();
-      if (searchTokens.every(t => hay.includes(t))) {
-        results.push({ p, locks: skuToLocks[p.sku] || [] });
-      }
-    });
-    return results.slice(0, 12);
-  }, [searchTokens, products, skuToLocks]);
+    if (!searchSku) return [];
+    return rankProductSearch(products, search).map(p => ({ p, locks: skuToLocks[p.sku] || [] }));
+  }, [searchSku, search, products, skuToLocks]);
+
+  const searchMatches = uM(() => {
+    const matches = new Set(searchResults.flatMap(result => result.locks));
+    if (searchSku && skuToLocks[searchSku]) skuToLocks[searchSku].forEach(lock => matches.add(lock));
+    return matches;
+  }, [searchResults, searchSku, skuToLocks]);
 
   // Quick-assign: save sku → lock
   const handleQuickAssign = async () => {
@@ -8698,7 +8689,7 @@ function StorageView({ data }) {
               <div style={{fontSize:11,color:'var(--muted)',fontWeight:600,paddingLeft:2}}>
                 พบ {searchResults.length} รายการ
               </div>
-              {searchResults.map(({ p, locks }) => (
+              {searchResults.slice(0, searchLimit).map(({ p, locks }) => (
                 <div key={p.sku}
                   onClick={() => locks.length > 0 ? setSelectedLock(locks[0]) : null}
                   style={{display:'flex',alignItems:'center',gap:12,padding:'12px 14px',
@@ -8756,6 +8747,11 @@ function StorageView({ data }) {
                   </div>
                 </div>
               ))}
+              {searchLimit < searchResults.length && (
+                <button type="button" className="btn ghost" onClick={() => setSearchLimit(value => value + 12)}>
+                  ดูเพิ่ม ({fmtN(searchResults.length - searchLimit)})
+                </button>
+              )}
             </div>
           )}
         </div>

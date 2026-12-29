@@ -551,15 +551,9 @@ function QuotationFormView({ data, role, onBack, onSubmitted, editQuote, dupSeed
   }
 
   const matches = uM(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return [];
-    const toks = q.split(/\s+/).filter(Boolean);
-    const inCart = new Set(cart.map(c => c.sku));
-    return products.filter(p => {
-      if (inCart.has(p.sku)) return false;
-      const hay = ((p.sku || "") + " " + (p.name || "") + " " + (p.category || "")).toLowerCase();
-      return toks.every(t => hay.includes(t));
-    }).slice(0, 20);
+    if (!search.trim()) return [];
+    const inCart = new Set(cart.map(item => item.sku));
+    return rankProductSearch(products.filter(product => !inCart.has(product.sku)), search);
   }, [search, products, cart]);
 
   function addToCart(p) {
@@ -591,9 +585,13 @@ function QuotationFormView({ data, role, onBack, onSubmitted, editQuote, dupSeed
     if (e.key !== "Enter") return;
     const q = search.trim().toLowerCase();
     if (!q) return;
-    let hit = products.find(p => String(p.sku || "").toLowerCase() === q);
-    if (!hit && matches.length === 1) hit = matches[0];
-    if (!hit) { showToast("warn", "ไม่พบสินค้า: " + search.trim(), "🔍"); return; }
+    const byCode = findProductByCode(products, q);
+    const direct = byCode ? [] : rankProductSearch(products, q, false);
+    const hit = byCode || (direct.length === 1 ? direct[0] : null);
+    if (!hit) {
+      showToast("warn", matches.length ? "เลือกสินค้าจากผลค้นหาเพื่อยืนยันรหัส" : "ไม่พบสินค้า: " + search.trim(), "🔍");
+      return;
+    }
     const idx = cart.findIndex(c => c.sku === hit.sku);
     if (idx >= 0) { patchItem(idx, { qty: (Number(cart[idx].qty) || 0) + 1 }); setSearch(""); }
     else addToCart(hit);
@@ -602,7 +600,7 @@ function QuotationFormView({ data, role, onBack, onSubmitted, editQuote, dupSeed
 
   // กล้องสแกน (ScanButton จาก views-main.jsx) — ผลลัพธ์เป็น sku ตัวใหญ่แล้ว
   function handleCameraScan(sku) {
-    const hit = products.find(p => String(p.sku || "").toUpperCase() === sku);
+    const hit = findProductByCode(products, sku);
     if (!hit) { showToast("warn", "ไม่พบสินค้า: " + sku, "🔍"); return; }
     const idx = cart.findIndex(c => c.sku === hit.sku);
     if (idx >= 0) patchItem(idx, { qty: (Number(cart[idx].qty) || 0) + 1 });
@@ -830,21 +828,7 @@ function QuotationFormView({ data, role, onBack, onSubmitted, editQuote, dupSeed
             placeholder="ค้นหาชื่อสินค้า/รหัส (พิมพ์ได้หลายคำ) หรือสแกนบาร์โค้ด" style={{ ...inp, flex: 1 }}/>
           {typeof ScanButton === "function" && <ScanButton onScan={handleCameraScan} size={38}/>}
         </div>
-        {matches.length > 0 && (
-          <div style={{ marginTop: 8, border: "1px solid #eee", borderRadius: 8, maxHeight: 260, overflowY: "auto" }}>
-            {matches.map(p => (
-              <div key={p.sku} onClick={() => addToCart(p)} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderBottom: "1px solid #f3f4f6", cursor: "pointer" }}>
-                {p.imageUrl
-                  ? <img src={p.imageUrl} loading="lazy" style={{ width: 36, height: 36, objectFit: "cover", borderRadius: 5, flexShrink: 0, background: "#f3f4f6" }} onError={e => { e.target.style.display = "none"; }}/>
-                  : <div style={{ width: 36, height: 36, borderRadius: 5, background: "#f3f4f6", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>📦</div>}
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>{p.name}</div>
-                  <div style={{ fontSize: 11, color: "var(--muted)" }}>{p.sku} · {p.category || "-"}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <ProductSearchPicker query={search} results={matches} onPick={addToCart}/>
         {!search && (
           <div style={{ marginTop: 10 }}>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
