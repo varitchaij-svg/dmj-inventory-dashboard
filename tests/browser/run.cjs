@@ -812,6 +812,89 @@ function startServer() {
     await page.close();
   }
 
+  // Photo pilot: use a deterministic embedder and synthetic catalog, no network.
+  {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    let status = 'ok', note = '';
+    try {
+      page.setDefaultTimeout(6000);
+      await page.route('**/fixture.js', route => route.fulfill({
+        contentType:'text/javascript',
+        body:fs.readFileSync(path.join(ROOT,'tests/browser/fixture.js'),'utf8') + `
+          for(let i=0;i<6;i++){
+            const products=window.__DMJ_FIXTURE.products;
+            products.push({...products[0],sku:'PHT00'+i,name:i===1?'โบตั๋นRT ชมพู':'ไฮเดรนเยีย ขาว',cat:['แจกันชุด','ดอกไม้','ไม้แซม','', 'Real Touch','บูช'][i],qtyStore:i,qtyWH:0,imageUrl:'/test-photo-'+i});
+          }`
+      }));
+      await page.goto(base+'?role=saler',{waitUntil:'domcontentloaded',timeout:30000});
+      await page.waitForFunction(()=>window.__BOOTED === true,null,{timeout:30000});
+      await page.addStyleTag({content:homeCss});
+      if (!await navigateTo(page,'saler','categories')) throw Error('เปิดหมวดสินค้าไม่ได้');
+      // Five cached descriptors, plus one new product that requires a live lookup.
+      const header=Buffer.from([68,77,74,49,2,0,0,0]);
+      const rows=Array.from({length:5},(_,i)=>Buffer.concat([
+        require('node:crypto').createHash('sha256').update('/test-photo-'+i).digest().subarray(0,16),
+        Buffer.from([100,10*i])
+      ]));
+      await page.route('**/photo-index-v1.bin',route=>route.fulfill({body:Buffer.concat([header,...rows])}));
+      await page.getByText(/ค้นหาด้วยรูป · ทุกหมวด/).first().click();
+      const png = await page.evaluate(()=>{
+        const c=document.createElement('canvas');
+        c.width=c.height=32;
+        const ctx=c.getContext('2d');
+        ctx.fillStyle='red'; ctx.fillRect(0,0,32,32);
+        window.getPhotoModel=async()=>({embed(canvas){
+          const red=canvas.getContext('2d').getImageData(1,1,1,1).data[0];
+          return {embeddings:[{floatEmbedding:[red/255,1-red/255]}]};
+        }});
+        window.lookups=[];
+        window.loadImgForCard=async src=>{
+          window.lookups.push(src);
+          ctx.fillStyle='rgb('+(255-Number(src.slice(-1))*32)+',0,0)';
+          ctx.fillRect(0,0,32,32);
+          const img=new Image(); img.src=c.toDataURL(); await img.decode(); return img;
+        };
+        return c.toDataURL().split(',')[1];
+      });
+      const panel=page.locator('section').filter({has:page.locator('input[capture="environment"]')}).last();
+      await panel.locator('input[type=file]:not([capture])').setInputFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+      await panel.getByText(/เทียบได้ 6 จาก 6/).waitFor();
+      await panel.getByText('ตรวจรหัสที่ต้องการหา').click();
+      const check=panel.getByLabel('ตรวจรหัสสินค้าในแคตตาล็อก');
+      await check.fill('VAS001');
+      await panel.getByText(/รหัสนี้ยังไม่มีรูปอ้างอิง/).waitFor();
+      if(await page.evaluate(()=>window.lookups.join(','))!=='/test-photo-5') throw Error('โหลดรูปเดิมซ้ำ');
+      await check.fill('pht005');
+      await panel.getByText(/อันดับ 6 จาก 6/).waitFor();
+      const hits=panel.locator('.photo-hit');
+      if(await hits.count()!==5 || !(await hits.first().textContent()).includes('PHT000')) throw Error('อันดับผิด');
+      const category=panel.getByLabel('หมวดในผลเทียบรูป');
+      await category.selectOption('ยังไม่ระบุหมวด');
+      if(await hits.count()!==1 || !(await hits.first().textContent()).includes('PHT003')) throw Error('สินค้าที่ไม่มีหมวดหายไป');
+      await category.selectOption('');
+      const refine=panel.getByLabel('กรองผลเทียบรูป');
+      await refine.fill('peony pink');
+      if(await hits.count()!==1 || !(await hits.first().textContent()).includes('PHT001')) throw Error('กรองชื่อและสีไม่ตรง');
+      await refine.fill('');
+      await panel.getByText('ดูเพิ่ม').click();
+      if(await hits.count()!==6) throw Error('ดูเพิ่มไม่ได้');
+      await panel.getByText('เฉพาะที่มีสต๊อก').click();
+      if(await hits.count()!==5 || (await hits.first().textContent()).includes('PHT000')) throw Error('กรองสต๊อกผิด');
+      await hits.first().click();
+      if(await page.getByPlaceholder(/ค้นหาสินค้าทั้งหมด/).inputValue()!=='PHT001') throw Error('รหัสไม่ตรง');
+      await page.getByText('ค้นหาจากลักษณะสินค้า',{exact:true}).click();
+      const traits=page.locator('details').filter({hasText:'ค้นหาจากลักษณะสินค้า'}).last();
+      await traits.getByLabel('ชนิด',{exact:true}).selectOption('โบตั๋น');
+      await traits.getByLabel('สี',{exact:true}).selectOption('ชมพู');
+      await traits.getByRole('button',{name:/ใช้คำค้น/}).click();
+      await page.getByText(/พบ 1 รายการ จากทุกหมวดหมู่/).first().waitFor();
+      await page.getByPlaceholder(/ค้นหาสินค้าทั้งหมด/).fill('hydrangea white');
+      await page.getByText(/พบ 5 รายการ จากทุกหมวดหมู่/).first().waitFor();
+    } catch(e) { status='EXCEPTION'; note=String(e.message||e).slice(0,200); }
+    results.push({role:'interact',tab:'ค้นหาด้วยรูป',status,note});
+    await page.close();
+  }
+
   // ── (จ2) ชิป "🚚 ของรอรับ" ต้องพาไปถึง "สิ่งที่เลขนั้นพูดถึง" ──
   // เลขบนชิปนับของที่ส่งแล้วยังไม่มีใครกดรับ ซึ่งเห็นได้ที่แท็บ "รายการสั่งของ" ตัวกรอง
   // "🚚 ส่งแล้ว" เท่านั้น · เดิมพาไปแท็บ "โอน/ปรับ/ยกมา" = กดตามเลขแล้วไม่เจออะไร
