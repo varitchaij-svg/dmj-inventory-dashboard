@@ -823,7 +823,7 @@ function startServer() {
         body:fs.readFileSync(path.join(ROOT,'tests/browser/fixture.js'),'utf8') + `
           for(let i=0;i<6;i++){
             const products=window.__DMJ_FIXTURE.products;
-            products.push({...products[0],sku:'PHT00'+i,cat:'แจกันชุด',qtyStore:i,qtyWH:0,imageUrl:'/test-photo-'+i});
+            products.push({...products[0],sku:'PHT00'+i,name:i===1?'โบตั๋นRT ชมพู':'ไฮเดรนเยีย ขาว',cat:'แจกันชุด',qtyStore:i,qtyWH:0,imageUrl:'/test-photo-'+i});
           }`
       }));
       await page.goto(base+'?role=saler',{waitUntil:'domcontentloaded',timeout:30000});
@@ -850,6 +850,12 @@ function startServer() {
       const panel=page.locator('section').filter({has:page.locator('input[capture="environment"]')}).last();
       await panel.locator('input[type=file]:not([capture])').setInputFiles({name:'sample.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
       await panel.getByText(/เทียบได้ 6 จาก 6/).waitFor();
+      await panel.getByText('ตรวจรหัสที่ต้องการหา').click();
+      const check=panel.getByLabel('ตรวจรหัสสินค้าในชุดทดลอง');
+      await check.fill('VAS001');
+      await panel.getByText(/อยู่นอกหมวดแจกันชุด/).waitFor();
+      await check.fill('pht005');
+      await panel.getByText(/อันดับ 6 จาก 6/).waitFor();
       const hits=panel.locator('.photo-hit');
       if(await hits.count()!==5 || !(await hits.first().textContent()).includes('PHT000')) throw Error('อันดับผิด');
       await panel.getByText('ดูเพิ่ม').click();
@@ -858,6 +864,14 @@ function startServer() {
       if(await hits.count()!==5 || (await hits.first().textContent()).includes('PHT000')) throw Error('กรองสต๊อกผิด');
       await hits.first().click();
       if(await page.getByPlaceholder(/ค้นหาสินค้าทั้งหมด/).inputValue()!=='PHT001') throw Error('รหัสไม่ตรง');
+      await page.getByText('ค้นหาจากลักษณะสินค้า',{exact:true}).click();
+      const traits=page.locator('details').filter({hasText:'ค้นหาจากลักษณะสินค้า'}).last();
+      await traits.getByLabel('ชนิด',{exact:true}).selectOption('โบตั๋น');
+      await traits.getByLabel('สี',{exact:true}).selectOption('ชมพู');
+      await traits.getByRole('button',{name:/ใช้คำค้น/}).click();
+      await page.getByText(/พบ 1 รายการ จากทุกหมวดหมู่/).first().waitFor();
+      await page.getByPlaceholder(/ค้นหาสินค้าทั้งหมด/).fill('hydrangea white');
+      await page.getByText(/พบ 5 รายการ จากทุกหมวดหมู่/).first().waitFor();
     } catch(e) { status='EXCEPTION'; note=String(e.message||e).slice(0,200); }
     results.push({role:'interact',tab:'ค้นหาด้วยรูป',status,note});
     await page.close();

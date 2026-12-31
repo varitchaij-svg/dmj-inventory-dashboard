@@ -3729,6 +3729,130 @@ function parseStockCheckPaste(text, base, supplierList) {
   return { suppliers: [...suppliers], skus: [...skus], terms, ambiguous: [...ambiguous] };
 }
 
+// Catalog-only rules. Keep scan, checkout and quotation matching unchanged.
+const dmjTraits = {
+  "ชนิด": [
+    "กุหลาบหิน|succulent rose","กุหลาบ|rose|roses","ไฮเดรนเยีย|ไฮเดนเยีย|ไฮเดรนเจีย|hydrangea",
+    "ฟาแลนด์|ฟาแลนนอปซิส|ฟาแลน|phalaenopsis","กล้วยไม้|orchid","แวนด้า|vanda",
+    "ยูคาลิปตัส|ยูคา|eucalyptus","ยิปโซ|ยิปโซฟิลลา|gypsophila|baby's breath",
+    "โบตั๋น|พีโอนี|พีโอนี่|peony","รานังคูลัส|รานัน|ranunculus","ทิวลิป|tulip",
+    "ลิลลี่|ลิลลิ|lily","เบญจมาศ|มัม|chrysanthemum","ซากุระ|cherry blossom",
+    "เยอบีร่า|เยอบีรา|gerbera","คอสมอส|cosmos","ทานตะวัน|sunflower","เดซี่|daisy",
+    "เฟิร์น|fern","ไอวี่|ไอวี|ivy","มอนสเตอร่า|มอนสเตร่า|มอนสเตอรา|monstera","ลาเวนเดอร์|lavender",
+    "บอนไซ|bonsai","อะมาริลลิส|amaryllis","สาวน้อยเริงระบำ|oncidium","ซิมบีเดียม|cymbidium",
+    "แจกันชุด|ชุดแจกัน","แจกันแก้ว|glass vase","กระถาง|planter","กระเช้า|basket",
+    "มอส|moss","ไทร|ficus","ปาล์ม|palm","แมกโนเลีย|แมคโนเลีย|magnolia",
+    "เบิร์ดออฟพาราไดซ์|bird of paradise|bop","แบงค์เซีย|banksia","เถาวัลย์|vine",
+    "การ์เดเนีย|gardenia","เฮลิโคเนีย|heliconia","กิ่งไม้|branch","แผงใบไม้|แผ่นใบไม้"
+  ],
+  "สี": ["ขาว|white","ครีม|cream","ชมพู|pink","แดง|red","บานเย็น|fuchsia","พีช|peach",
+    "ส้ม|orange","เหลือง|yellow","เขียว|green","ฟ้า|sky blue","น้ำเงิน|blue","ม่วง|purple|violet",
+    "น้ำตาล|brown","เทา|grey|gray","ดำ|black","ทอง|gold","เงิน|silver"],
+  "ลักษณะ": ["บูช|บุช|bush","ช่อ|ดอกช่อ|bouquet","ตูม|ดอกตูม|bud","กลีบซ้อน|ดอกซ้อน",
+    "กิ่งเดี่ยว|ก้านเดี่ยว|single stem","พุ่ม|พุ่มไม้","แขวน|ไม้แขวน|hanging","เลื้อย",
+    "ทรงกลม|ดอกกลม|กลม","ก้านยาว|กิ่งยาว","ทรงกระบอก","ทรงเหลี่ยม|ทรงสี่เหลี่ยม","ไม้แซม|ดอกแซม"],
+  "วัสดุ": ["Real Touch|realtouch|rt|เหมือนจริง","เรซิ่น|เรซิน|resin","เซรามิก|เซรามิค|ceramic","พลาสติก|plastic"]
+};
+const dmjTraitAliases = new Map(), dmjTraitGroup = new Map();
+for (const [name,group] of Object.entries(dmjTraits)) {
+  for (const entry of group) {
+    const [label,...others] = entry.split("|");
+    dmjTraitGroup.set(label,name);
+    for (const term of [label,...others]) dmjTraitAliases.set(term.toLowerCase(),label);
+  }
+}
+// Prefer the longest form, e.g. น้ำเงิน before เงิน and กุหลาบหิน before กุหลาบ.
+const dmjTraitPattern = new RegExp([...dmjTraitAliases.keys()].sort((a,b)=>b.length-a.length)
+  .map(word => /^[a-z]/.test(word) ? word+"(?![a-z])" : word).join("|"), "gi");
+function dmjParseTraits(text) {
+  const tags = new Set();
+  const rest = String(text).toLowerCase().replace(/\s+/g," ").replace(dmjTraitPattern, (term,index,input) => {
+    if (/^[a-z]/.test(term) && index && /[a-z]/.test(input[index-1])) return term;
+    tags.add(dmjTraitAliases.get(term));
+    return " ";
+  });
+  return {tags,rest};
+}
+const dmjProfileCache = new WeakMap();
+function dmjProfile(p) {
+  const color = typeof p.color === "string" ? p.color : p.color?.name;
+  const source = [p.name,p.cat||p.category,color,p.aliases,p.size].join(" ");
+  const cached = dmjProfileCache.get(p);
+  if (cached?.source === source) return cached;
+  // Exclude plant names that contain a color or another species by coincidence.
+  const {tags} = dmjParseTraits(source
+    .replace(/เงินไหลมา|ถุงเงิน|ใบเงินใบทอง|ออมเงิน|กวักเงินล้าน|กวนอิมเงิน|ราชินีเงิน|เข็มเงิน|lenten rose|ช่อง/gi," ")
+    .replace(/เฟิร์นเงินแคระ/g,"เฟิร์น"));
+  if (["ฟาแลนด์","แวนด้า","ซิมบีเดียม","สาวน้อยเริงระบำ"].some(t=>tags.has(t))) tags.add("กล้วยไม้");
+  const profile = {tags,source,text:source.toLowerCase()};
+  dmjProfileCache.set(p,profile);
+  return profile;
+}
+function dmjCatalogSearch(list,query,role) {
+  const full = query.trim().replace(/[！-～]/g,c=>c.normalize("NFKC")).toLowerCase();
+  if (!full) return list;
+  const budget = role === "owner" && full.match(/(?:ราคา)?ไม่เกิน\s*(\d+(?:\.\d+)?)\s*(?:บาท)?$/);
+  const phrase = budget ? full.slice(0,budget.index).trim() : full;
+  const candidates = budget ? list.filter(p=>p.price != null && String(p.price).trim() && Number(p.price)<=Number(budget[1])) : list;
+  if (!phrase) return candidates;
+  const stock = /(?:มีของพร้อมขาย|พร้อมขาย|มีสต๊อก|มีสต็อก|มีของในร้าน|มีของ)$/.exec(phrase);
+  const pool = stock ? candidates.filter(p=>p.qtyStore>0 || (stock[0]!=="มีของในร้าน" && p.qtyWH>0)) : candidates;
+  const text = stock ? phrase.slice(0,stock.index).trim() : phrase;
+  if (!text) return pool;
+  const {tags,rest} = dmjParseTraits(text);
+  if (!tags.size) return rankProductSearch(pool,text);
+  const extra = rest.split(/\s+/).filter(w=>w && !["สี","ดอก","ดอกไม้","แบบ","โทน","และ","ๆ"].includes(w));
+  const required = [...tags];
+  const exact = [], direct = [], matches = [];
+  for (const p of pool) {
+    const sku = String(p.sku||"").toLowerCase(), barcode = String(p.barcode||"").toLowerCase();
+    if (sku===text || barcode===text || sku.startsWith(text) || barcode.startsWith(text)) { exact.push(p); continue; }
+    const profile = dmjProfile(p);
+    if (!required.every(t=>profile.tags.has(t))) continue;
+    if (text.includes("ดอกกลม") && !/ดอก|บูช|real ?touch|ไม้แซม/i.test(p.cat||p.category||"")) continue;
+    if (!extra.every(w=>profile.text.includes(w) || sku.includes(w) || barcode.includes(w))) continue;
+    (profile.text.includes(text) ? direct : matches).push(p);
+  }
+  if (!exact.length && !direct.length && !matches.length && extra.length) return rankProductSearch(pool,text);
+  return [...rankProductSearch(exact,text),...direct,...matches];
+}
+
+function DmjTraitPicker({products,onApply}) {
+  const [open,setOpen] = uS(false);
+  const [selection,setSelection] = uS({});
+  const counts = uM(()=>{
+    const totals = new Map();
+    const selected = Object.entries(selection).filter(([,t])=>t);
+    if (open) for (const p of products) {
+      const tags = dmjProfile(p).tags;
+      for (const tag of tags) {
+        const group = dmjTraitGroup.get(tag);
+        if (selected.every(([g,t])=>g===group || tags.has(t))) totals.set(tag,(totals.get(tag)||0)+1);
+      }
+    }
+    return totals;
+  },[products,selection,open]);
+  const query = Object.values(selection).filter(Boolean).join(" ");
+  return <details style={{marginTop:10}} open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
+    <summary style={{cursor:"pointer",color:"var(--g-700)",fontWeight:600}}>ค้นหาจากลักษณะสินค้า</summary>
+    {open && <div style={{padding:"10px 0"}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(125px,1fr))",gap:10}}>
+        {Object.entries(dmjTraits).map(([group,entries])=><label key={group}>{group}
+          <select aria-label={group} value={selection[group]||""} style={{width:"100%",minHeight:44,fontSize:16}}
+            onChange={e=>setSelection({...selection,[group]:e.target.value})}>
+            <option value="">ทั้งหมด</option>
+            {entries.map(s=>s.split("|")[0]).filter(t=>counts.has(t)||selection[group]===t).map(t=>
+              <option key={t} value={t}>{t} ({counts.get(t)||0})</option>)}
+          </select>
+        </label>)}
+      </div>
+      <p style={{fontSize:13}}>จำนวนในหมวดก่อนใช้ตัวกรองอื่น · พิมพ์เพิ่มได้ เช่น ฟาแลน ขาว มีของ</p>
+      <button className="btn primary" disabled={!query} onClick={()=>{onApply(query);setOpen(false);}}>ใช้คำค้น{query && " · "+query}</button>{" "}
+      <button className="btn ghost" onClick={()=>setSelection({})}>ล้างตัวเลือก</button>
+    </div>}
+  </details>;
+}
+
 // Only load the runtime and MobileNet weights after a user chooses a photo.
 let photoModelPromise;
 async function getPhotoModel() {
@@ -3760,6 +3884,8 @@ function photoVector(model, img) {
 function PhotoSearchPilot({products,onSelect}) {
   const items = uM(() => products.filter(p => p.cat === "แจกันชุด" && p.sku && p.imageUrl), [products]);
   const [open,setOpen] = uS(false);
+  const [checkSku,setCheckSku] = uS("");
+  const [finished,setFinished] = uS(false);
   const [preview,setPreview] = uS("");
   const [message,setMessage] = uS("");
   const [hits,setHits] = uS([]);
@@ -3771,7 +3897,7 @@ function PhotoSearchPilot({products,onSelect}) {
   uE(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   function close() {
     ++run.current;
-    setOpen(false); setPreview(""); setMessage(""); setHits([]); setStock(false);
+    setFinished(false); setCheckSku(""); setOpen(false); setPreview(""); setMessage(""); setHits([]); setStock(false);
   }
   useBackHandler(open ? close : null);
 
@@ -3781,7 +3907,7 @@ function PhotoSearchPilot({products,onSelect}) {
     event.target.value = "";
     const id = ++run.current;
     const current = () => id === run.current;
-    setHits([]); setLimit(5); setPreview("");
+    setFinished(false); setHits([]); setLimit(5); setPreview("");
     if (!file.type.startsWith("image/") || file.size > 20*1024*1024) {
       setMessage("เลือกรูปภาพขนาดไม่เกิน 20 MB"); return;
     }
@@ -3833,6 +3959,7 @@ function PhotoSearchPilot({products,onSelect}) {
       update();
       await Promise.all([worker(),worker()]);
       if (current()) {
+        setFinished(true);
         try { localStorage.setItem(key,JSON.stringify(vectors)); } catch {}
       }
     } catch {
@@ -3841,12 +3968,28 @@ function PhotoSearchPilot({products,onSelect}) {
   }
   if (!items.length) return null;
   if (!open) return <button className="btn ghost" style={{marginBottom:12}} onClick={()=>setOpen(true)}>📷 ค้นหาด้วยรูป · แจกันชุด (ทดลอง)</button>;
+  const expected = checkSku.trim().toUpperCase();
+  const target = expected && products.find(p=>String(p.sku).toUpperCase()===expected);
+  const position = target ? hits.findIndex(h=>h.sku===target.sku)+1 : 0;
+  const diagnostic = !target ? "ไม่พบรหัสนี้ในข้อมูลสินค้า"
+    : target.cat!=="แจกันชุด" ? "อยู่นอกหมวดแจกันชุด จึงไม่ถูกนำมาเทียบภาพ"
+    : !target.imageUrl ? "รหัสนี้ยังไม่มีรูปอ้างอิง"
+    : !finished ? "มีรูปอ้างอิงในชุดทดลอง รอผลเทียบภาพ"
+    : !position ? "ระบบโหลดหรืออ่านรูปอ้างอิงรหัสนี้ไม่สำเร็จ"
+    : "อันดับ "+position+" จาก "+hits.length+" ก่อนกรองสต๊อก"+(position>5 ? " · ไม่ติด 5 อันดับแรก" : " · ติด 5 อันดับแรก");
   const visible = hits.map(h => items.find(p => p.sku === h.sku)).filter(p => p && (!stock || p.qtyStore>0 || p.qtyWH>0));
   return <section style={{padding:14,border:"1px solid var(--bdr)",borderRadius:14,marginBottom:14}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
       <strong>ค้นหาด้วยรูป · แจกันชุด</strong>
       <button className="btn ghost" onClick={close}>ปิด</button>
     </div>
+    <p style={{fontSize:13}}>เทียบเฉพาะแจกันชุดที่มีรูป {items.length} รายการ สินค้าอื่นใช้ช่องค้นหาจากลักษณะด้านล่าง</p>
+    <details style={{marginBottom:10}}>
+      <summary>ตรวจรหัสที่ต้องการหา</summary>
+      <input aria-label="ตรวจรหัสสินค้าในชุดทดลอง" placeholder="เช่น V00001" value={checkSku}
+        onChange={e=>setCheckSku(e.target.value)} style={{width:"100%",fontSize:16,marginTop:8,boxSizing:"border-box"}}/>
+      {expected && <p aria-live="polite">{diagnostic}</p>}
+    </details>
     <p style={{fontSize:13}}>ถ่ายให้เห็นทั้งชิ้นบนพื้นเรียบ รูปที่เลือกจะประมวลผลในเครื่องเท่านั้น</p>
     <input hidden ref={camera} type="file" accept="image/*" capture="environment" onChange={search}/>
     <input hidden ref={gallery} type="file" accept="image/*" onChange={search}/>
@@ -3856,6 +3999,7 @@ function PhotoSearchPilot({products,onSelect}) {
       <button className="btn ghost" onClick={()=>gallery.current.click()}>เลือกรูป</button>
     </div>
     <p role="status" style={{fontSize:13}}>{message}</p>
+    {finished && hits.length<items.length && <p style={{fontSize:13}}>เทียบไม่ครบ ขาด {items.length-hits.length} รายการ เลือกรูปเดิมอีกครั้งเพื่อลองโหลดที่เหลือ</p>}
     {!!hits.length && <label style={{display:"block",marginBottom:10}}><input type="checkbox" checked={stock} onChange={e=>{setStock(e.target.checked);setLimit(5);}}/> เฉพาะที่มีสต๊อก</label>}
     {!!hits.length && !visible.length && <p>ยังไม่พบสินค้าที่มีสต๊อก</p>}
     {visible.slice(0,limit).map(p => <button key={p.sku} className="photo-hit" onClick={()=>{close();onSelect(p.sku);}}
@@ -4123,7 +4267,7 @@ function CategoryView({ data, role, onNav }) {
     const purchaseSort = (a, b) => (a.qtyStore||0) - (b.qtyStore||0);
     const finalSort = purchasePlanMode ? purchaseSort : sortFn;
     // ── Global vendor mode ──────────────────────────────────────────
-    const finish = list => rankProductSearch([...list].sort(finalSort), gq);
+    const finish = list => dmjCatalogSearch([...list].sort(finalSort), gq, role);
     if (globalVendor) {
       let f = products.filter(p => p.cat && p.cat !== "ไม่มีรหัสสินค้า" && p.vendor === globalVendor);
       f = applyCommon(f);
@@ -4280,7 +4424,7 @@ function CategoryView({ data, role, onNav }) {
 
   // base สำหรับชิปตัวกรอง สี/ร้าน — เคารพหมวด + คำค้นหา (แต่ไม่รวม color/supplier เอง กัน loop)
   // → ค้นหาแล้ว ชิปร้าน/สีจะเหลือเฉพาะที่เกี่ยวกับผลค้นหา ไม่ใช่ทั้งคลัง
-  const refineBase = uM(() => rankProductSearch(categoryBase, globalSearch), [categoryBase, globalSearch]);
+  const refineBase = uM(() => dmjCatalogSearch(categoryBase, globalSearch, role), [categoryBase, globalSearch, role]);
 
   const catStats = uM(() => {
     const f = categoryBase;
@@ -4586,6 +4730,7 @@ function CategoryView({ data, role, onNav }) {
         <ScanButton size={44} onScan={sku => setGlobalSearch(sku)}
           style={{borderRadius:12,border:"1.5px solid var(--bdr)",background:"#fafcf7"}}/>
         </div>
+        <DmjTraitPicker products={categoryBase} onApply={setGlobalSearch}/>
         {isGlobalSearch && (
           <details style={{marginTop: 8}}>
             <summary>{t("ตัวกรองการค้นหา")}</summary>
