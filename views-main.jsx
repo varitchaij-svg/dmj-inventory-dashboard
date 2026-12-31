@@ -3729,6 +3729,144 @@ function parseStockCheckPaste(text, base, supplierList) {
   return { suppliers: [...suppliers], skus: [...skus], terms, ambiguous: [...ambiguous] };
 }
 
+// Only load the runtime and MobileNet weights after a user chooses a photo.
+let photoModelPromise;
+async function getPhotoModel() {
+  if (!photoModelPromise) {
+    const base = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304";
+    photoModelPromise = import(base + "/vision_bundle.mjs").then(async vision => {
+      const files = await vision.FilesetResolver.forVisionTasks(base + "/wasm");
+      return vision.ImageEmbedder.createFromOptions(files, {
+        baseOptions: {modelAssetPath:"https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/1/mobilenet_v3_small.tflite"},
+        runningMode:"IMAGE", l2Normalize:true, quantize:false
+      });
+    }).catch(e => { photoModelPromise = null; throw e; });
+  }
+  return photoModelPromise;
+}
+
+function photoVector(model, img) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 224;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0,0,224,224);
+  const k = 224 / Math.max(img.naturalWidth,img.naturalHeight);
+  const w = img.naturalWidth*k, h = img.naturalHeight*k;
+  ctx.drawImage(img,(224-w)/2,(224-h)/2,w,h);
+  return Array.from(model.embed(canvas).embeddings[0].floatEmbedding);
+}
+
+function PhotoSearchPilot({products,onSelect}) {
+  const items = uM(() => products.filter(p => p.cat === "แจกันชุด" && p.sku && p.imageUrl), [products]);
+  const [open,setOpen] = uS(false);
+  const [preview,setPreview] = uS("");
+  const [message,setMessage] = uS("");
+  const [hits,setHits] = uS([]);
+  const [stock,setStock] = uS(false);
+  const [limit,setLimit] = uS(5);
+  const run = React.useRef(0);
+  const camera = React.useRef(null), gallery = React.useRef(null);
+  uE(() => () => { ++run.current; }, []);
+  uE(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  function close() {
+    ++run.current;
+    setOpen(false); setPreview(""); setMessage(""); setHits([]); setStock(false);
+  }
+  useBackHandler(open ? close : null);
+
+  async function search(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.value = "";
+    const id = ++run.current;
+    const current = () => id === run.current;
+    setHits([]); setLimit(5); setPreview("");
+    if (!file.type.startsWith("image/") || file.size > 20*1024*1024) {
+      setMessage("เลือกรูปภาพขนาดไม่เกิน 20 MB"); return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    setMessage("กำลังเตรียมตัวค้นหา ครั้งแรกอาจใช้เวลาสักครู่…");
+    const img = new Image();
+    img.src = url;
+    try { await img.decode(); }
+    catch { if (current()) { setPreview(""); setMessage("อ่านรูปไม่ได้ ลองใช้ JPG หรือ PNG"); } return; }
+    if (!current()) return;
+    try {
+      const model = await getPhotoModel();
+      if (!current()) return;
+      const query = photoVector(model,img);
+      // Cache catalog vectors only. Replace the previous set as image URLs change.
+      const key = "dmj-vases-mobilenet-v3-small-1";
+      let cache = {};
+      try { cache = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+      const vectors = {};
+      const pending = [...new Set(items.map(p => p.imageUrl))];
+      let cursor = 0, done = 0;
+      function update() {
+        const ranked = [];
+        for (const p of items) {
+          const v = vectors[p.imageUrl];
+          if (v) ranked.push({sku:p.sku, score:query.reduce((sum,n,i) => sum+n*v[i],0)});
+        }
+        ranked.sort((a,b) => b.score-a.score);
+        setHits(ranked);
+        setMessage(done < pending.length ? 'กำลังเทียบรูป '+done+'/'+pending.length+' · ผลอาจเปลี่ยนลำดับ'
+          : ranked.length ? 'เทียบได้ '+ranked.length+' จาก '+items.length+' รายการ · ตรวจรหัสก่อนขาย'
+          : 'โหลดรูปสินค้าไม่ได้ ลองเลือกภาพอีกครั้ง');
+      }
+      async function worker() {
+        while (current() && cursor < pending.length) {
+          const src = pending[cursor++];
+          let v = cache[src];
+          if (!Array.isArray(v) || v.length !== query.length || !v.every(Number.isFinite)) {
+            const ref = await loadImgForCard(src,1);
+            if (!current()) return;
+            try { v = ref && photoVector(model,ref); } catch { v = null; }
+          }
+          if (v) vectors[src] = v;
+          done++;
+          update();
+        }
+      }
+      update();
+      await Promise.all([worker(),worker()]);
+      if (current()) {
+        try { localStorage.setItem(key,JSON.stringify(vectors)); } catch {}
+      }
+    } catch {
+      if (current()) setMessage("เปิดตัวค้นหาไม่ได้ ตรวจอินเทอร์เน็ตแล้วเลือกรูปอีกครั้ง");
+    }
+  }
+  if (!items.length) return null;
+  if (!open) return <button className="btn ghost" style={{marginBottom:12}} onClick={()=>setOpen(true)}>📷 ค้นหาด้วยรูป · แจกันชุด (ทดลอง)</button>;
+  const visible = hits.map(h => items.find(p => p.sku === h.sku)).filter(p => p && (!stock || p.qtyStore>0 || p.qtyWH>0));
+  return <section style={{padding:14,border:"1px solid var(--bdr)",borderRadius:14,marginBottom:14}}>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+      <strong>ค้นหาด้วยรูป · แจกันชุด</strong>
+      <button className="btn ghost" onClick={close}>ปิด</button>
+    </div>
+    <p style={{fontSize:13}}>ถ่ายให้เห็นทั้งชิ้นบนพื้นเรียบ รูปที่เลือกจะประมวลผลในเครื่องเท่านั้น</p>
+    <input hidden ref={camera} type="file" accept="image/*" capture="environment" onChange={search}/>
+    <input hidden ref={gallery} type="file" accept="image/*" onChange={search}/>
+    <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+      {preview && <img src={preview} width="48" height="48" style={{objectFit:"contain"}} alt="รูปที่เลือก"/>}
+      <button className="btn primary" onClick={()=>camera.current.click()}>ถ่ายรูป</button>
+      <button className="btn ghost" onClick={()=>gallery.current.click()}>เลือกรูป</button>
+    </div>
+    <p role="status" style={{fontSize:13}}>{message}</p>
+    {!!hits.length && <label style={{display:"block",marginBottom:10}}><input type="checkbox" checked={stock} onChange={e=>{setStock(e.target.checked);setLimit(5);}}/> เฉพาะที่มีสต๊อก</label>}
+    {!!hits.length && !visible.length && <p>ยังไม่พบสินค้าที่มีสต๊อก</p>}
+    {visible.slice(0,limit).map(p => <button key={p.sku} className="photo-hit" onClick={()=>{close();onSelect(p.sku);}}
+      style={{display:"flex",alignItems:"center",gap:10,width:"100%",background:"transparent",color:"inherit",font:"inherit",cursor:"pointer",textAlign:"left",border:0,borderTop:"1px solid var(--bdr)",padding:"10px 0"}}>
+      <img src={p.imageUrl} alt="" width="58" height="58" style={{objectFit:"contain"}}/>
+      <span style={{flex:1,overflowWrap:"anywhere"}}><b>{p.sku}</b> {p.name}<br/><small>หน้าร้าน {p.qtyStore ?? "–"} · คลัง {p.qtyWH ?? "–"}</small></span>›
+    </button>)}
+    {visible.length>limit && <button className="btn ghost" onClick={()=>setLimit(limit+5)}>ดูเพิ่ม</button>}
+  </section>;
+}
+
 function CategoryView({ data, role, onNav }) {
   const { products } = data;
   const allCats = uM(() => {
@@ -4407,6 +4545,14 @@ function CategoryView({ data, role, onNav }) {
           <span style={{fontSize:18, color:"var(--g-600)", flexShrink:0}}>{mineOnly ? "✕" : "›"}</span>
         </button>
       )}
+
+      <PhotoSearchPilot products={products} onSelect={sku => {
+        setActive(""); setMineOnly(false); setGlobalVendor(null);
+        setColorFilter(null); setSupplierFilter(null); setDeadFilter(null);
+        setNewStockFilter(false); setReorderFilter(false); setAvailableOnly(false);
+        setMinSearchPrice(""); setMaxSearchPrice(""); setPurchasePlanMode(false);
+        setViewMode("grid"); setPage(1); setGlobalSearch(sku);
+      }}/>
 
       {/* ── Global Search Bar ── */}
       <div style={{marginBottom:14}}>
